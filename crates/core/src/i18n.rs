@@ -811,4 +811,9 @@ mod tests {
             assert_eq!(a, b, "{}: not the same forms as {}", l.code, "pl");
         }
     }
+    #[test]
+    fn ai_and_agents_is_translated_everywhere() {
+        assert!(known("AI and agents"));
+        assert_eq!(find("zh-cn").unwrap().texts().one.get("AI and agents").copied(), Some("AI 与代理"));
+    }
 }

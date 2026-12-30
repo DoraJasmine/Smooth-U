@@ -1086,3 +1086,4 @@ Connected to Kettu plugin = Connected to Kettu plugin
 Using Kettu snapshot = Using Kettu snapshot
 Approval sent = Approval sent
 Approval failed = Approval failed
+AI and agents = Tekoäly ja agentit
