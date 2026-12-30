@@ -1084,3 +1084,4 @@ Using Kettu snapshot = Using Kettu snapshot
 Approval sent = Approval sent
 Approval failed = Approval failed
 AI and agents = AI 및 에이전트
+Minimize = 최소화

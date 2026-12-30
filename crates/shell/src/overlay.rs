@@ -134,7 +134,7 @@ fn centred(st: &State, w: &What) -> bool {
     *w == What::Start && st.cfg.search.start_at == StartAt::Middle
 }
 pub fn in_the_middle(w: &What) -> bool {
-    matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher)
+    matches!(w, What::Welcome(_) | What::Switcher)
 }
 
 /// Room around the bar for its shadow, for magnified apps and for the light where the pointer calls it.
@@ -1868,5 +1868,11 @@ mod tests {
         let lying = rect(8.0, 400.0, 220.0, views::bar::PILL_H);
         let span = edge_hit_rect(Edge::Left, (1920.0, 1080.0), &st, &sh, Island::Activity, lying);
         assert!(span.h >= slot - 0.5, "upright Activity hit span height {} shrank below slot {}", span.h, slot);
+    }
+    #[test]
+    fn settings_is_not_an_overlay_sheet() {
+        assert!(!in_the_middle(&What::Settings(Page::General)));
+        assert!(in_the_middle(&What::Welcome(0)));
+        assert!(in_the_middle(&What::Switcher));
     }
 }

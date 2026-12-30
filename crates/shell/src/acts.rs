@@ -144,6 +144,7 @@ impl App {
                 }
             }
             Act::Close => self.close(true),
+            Act::MinimizeSettings => {}
             // The menu has the keyboard at the moment.
             Act::ToggleInputMode => {
                 let _ = self.to.language.send(smooth_platform::language::Cmd::Toggle(wins::foreground()));

@@ -1085,3 +1085,4 @@ Using Kettu snapshot = 正在使用 Kettu 快照
 Approval sent = 已傳送審批結果
 Approval failed = 審批傳送失敗
 AI and agents = AI 與代理
+Minimize = 最小化

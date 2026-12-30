@@ -325,6 +325,7 @@ pub enum Act {
     Open(What),
     Toggle(What),
     Close,
+    MinimizeSettings,
     App(String),
     /// Go to that second of the song.
     Seek(f64),

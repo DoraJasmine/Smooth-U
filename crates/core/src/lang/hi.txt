@@ -1082,3 +1082,4 @@ Using Kettu snapshot = Using Kettu snapshot
 Approval sent = Approval sent
 Approval failed = Approval failed
 AI and agents = AI और एजेंट
+Minimize = छोटा करें

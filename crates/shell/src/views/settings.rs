@@ -114,6 +114,8 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let mut a = a.inset(SIDE_PAD, 18.0);
     let mut head = a.cut_top(40.0);
     ui.icon_button(head.cut_right(32.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
+    head.cut_right(4.0);
+    ui.icon_button(head.cut_right(32.0).center(32.0, 32.0), g::MINIMIZE, tr("Minimize"), Act::MinimizeSettings);
     if !finding && p != Page::About {
         let (what, keys) = reset(p);
         if ui.st.cfg.reset(&keys) != ui.st.cfg {
@@ -2631,6 +2633,16 @@ mod tests {
         let st = crate::ui::tests::state();
         let out = easel.draw(&st, crate::ui::tests::screen(1080.0), (W, H), |ui| draw(ui, Page::Shadows));
         assert!(out.spots.iter().any(|s| s.r.y < 70.0 && matches!(s.act, Act::Open(What::Settings(Page::Look)))), "expected back/parent breadcrumb spot to Page::Look in header");
+    }
+
+    #[test]
+    fn header_includes_minimize_and_close_buttons() {
+        let easel = crate::ui::tests::Easel::new();
+        let st = crate::ui::tests::state();
+        let out = easel.draw(&st, crate::ui::tests::screen(1080.0), (W, H), |ui| draw(ui, Page::General));
+        let min_spot = out.spots.iter().find(|s| s.r.y < 70.0 && matches!(s.act, Act::MinimizeSettings)).expect("expected Minimize button in header");
+        let close_spot = out.spots.iter().find(|s| s.r.y < 70.0 && matches!(s.act, Act::Close)).expect("expected Close button in header");
+        assert!(min_spot.r.right() <= close_spot.r.x, "Minimize ({:?}) should sit strictly left of Close ({:?})", min_spot.r, close_spot.r);
     }
 
     #[test]
