@@ -573,7 +573,7 @@ impl List<'_, '_, '_> {
         let mut cur_w = 0.0;
         for &i in Island::ALL {
             let name = island_name(i);
-            let w = (self.ui.p.measure(name, 12.0, 600) + 46.0).min(max_w);
+            let w = island_chip_width(self.ui.p.measure(name, 12.0, 600), max_w);
             if !rows.last().unwrap().is_empty() && cur_w + gap_x + w > max_w {
                 rows.push(vec![]);
                 cur_w = 0.0;
@@ -604,10 +604,10 @@ impl List<'_, '_, '_> {
                 } else {
                     self.ui.plate(chip, 9.0, if placed { c.track } else { c.well });
                 }
-                let mut inner = chip.inset(9.0, 0.0);
-                let dot_r = inner.cut_left(10.0);
+                let mut inner = chip.inset(CHIP_PAD_X, 0.0);
+                let dot_r = inner.cut_left(CHIP_DOT);
                 self.ui.p.circle(dot_r.cx(), dot_r.cy(), 3.0, if placed { c.good } else { c.faint.alpha(0.5) });
-                inner.cut_left(4.0);
+                inner.cut_left(CHIP_DOT_GAP);
                 let icon_col = if on {
                     c.accent
                 } else if placed {
@@ -616,8 +616,8 @@ impl List<'_, '_, '_> {
                     c.faint
                 };
                 let text_col = if on || placed { c.text } else { c.dim };
-                self.ui.p.icon(island_glyph(i), inner.cut_left(14.0), 13.0, icon_col);
-                inner.cut_left(5.0);
+                self.ui.p.icon(island_glyph(i), inner.cut_left(CHIP_ICON), 13.0, icon_col);
+                inner.cut_left(CHIP_ICON_GAP);
                 self.ui.text(island_name(i), inner, 12.0, if on { 600 } else { 400 }, text_col);
                 let spot = self.ui.spot(chip, island_name(i), 9.0, Act::SelectIsland(i));
                 spot.role = Role::Radio(on);
@@ -2732,6 +2732,44 @@ mod tests {
         let isl_head = easel.draw(&st, crate::ui::tests::screen(1080.0), (W, H), |ui| draw(ui, Page::Islands));
         assert!(isl_head.body.unwrap().1 > 100.0);
     }
+
+    #[test]
+    fn island_chip_width_leaves_full_room_for_label_text() {
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let max_w = 560.0;
+        for sample in ["时钟和状态", "胶囊", "应用", "屏幕使用时间", "Clock and status", "Device charge"] {
+            let text_w = sh.measure(sample, 12.0, 600, None).0;
+            let w = island_chip_width(text_w, max_w);
+            let mut inner = rect(0.0, 0.0, w, 30.0).inset(CHIP_PAD_X, 0.0);
+            inner.cut_left(CHIP_DOT);
+            inner.cut_left(CHIP_DOT_GAP);
+            inner.cut_left(CHIP_ICON);
+            inner.cut_left(CHIP_ICON_GAP);
+            assert!(inner.w >= text_w.ceil(), "{sample}: text box width {} < measured text width {}", inner.w, text_w);
+        }
+        // Also verify real rendered island chip spots have full width for every island label.
+        let easel = crate::ui::tests::Easel::new();
+        let st = crate::ui::tests::state();
+        let out = easel.draw(&st, crate::ui::tests::screen(1080.0), (636.0, 900.0), |ui| body(ui, Page::Islands));
+        let chrome = 2.0 * CHIP_PAD_X + CHIP_DOT + CHIP_DOT_GAP + CHIP_ICON + CHIP_ICON_GAP;
+        for &i in Island::ALL {
+            let spot = out.spots.iter().find(|s| matches!(s.act, Act::SelectIsland(x) if x == i)).expect("missing island chip spot");
+            let text_w = sh.measure(island_name(i), 12.0, 600, None).0;
+            assert!(spot.r.w - chrome >= text_w.ceil(), "{i:?}: chip width {} leaves {} < text {}", spot.r.w, spot.r.w - chrome, text_w);
+        }
+    }
+}
+
+const CHIP_PAD_X: f32 = 9.0;
+const CHIP_DOT: f32 = 10.0;
+const CHIP_DOT_GAP: f32 = 4.0;
+const CHIP_ICON: f32 = 14.0;
+const CHIP_ICON_GAP: f32 = 5.0;
+const CHIP_TEXT_SLACK: f32 = 4.0;
+
+fn island_chip_width(text_w: f32, max_w: f32) -> f32 {
+    let chrome = 2.0 * CHIP_PAD_X + CHIP_DOT + CHIP_DOT_GAP + CHIP_ICON + CHIP_ICON_GAP + CHIP_TEXT_SLACK;
+    (text_w.ceil() + chrome).min(max_w)
 }
 
 mod scroll;
