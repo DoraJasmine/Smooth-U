@@ -23,6 +23,10 @@ impl Preview {
         self.selected
     }
 
+    pub fn pick(&mut self, i: Island) {
+        self.selected = Some(i);
+    }
+
     pub fn dragging(&self) -> bool {
         self.held.is_some()
     }

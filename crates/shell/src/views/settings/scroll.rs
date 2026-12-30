@@ -27,6 +27,13 @@ pub(super) fn scrolling(l: &mut List) {
         }
     });
 
+    if !c.on && l.find.is_none() {
+        l.note(tr(
+            "Chrome, Edge and Brave glide by themselves too. Switch off “Smooth Scrolling” at chrome://flags there, or pages glide twice. Programs that run as administrator keep the wheel of Windows.",
+        ));
+        return;
+    }
+
     l.card_group(tr("Where"), |l| {
         l.pick(tr("Works in"), "", picks!(c.reach, scroll.reach; tr("Only these apps") => Reach::Listed, tr("All except these") => Reach::Others));
         for app in c.listed() {
