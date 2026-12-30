@@ -57,13 +57,9 @@ fn page(p: Page) -> (char, &'static str) {
     }
 }
 
-fn section(p: Page) -> (char, &'static str) {
-    page(p)
-}
-
 fn nav_row(ui: &mut Ui, r: Rect, x: Page, on: bool) {
     let c = ui.c;
-    let (gl, name) = section(x);
+    let (gl, name) = page(x);
     if on {
         ui.chosen(r, NAV_RADIUS, 0.14);
     }
@@ -95,13 +91,19 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let finding = finding(ui.st);
     // Pin About cleanly to the bottom of the sidebar above subtle padding.
     let about_r = nav.cut_bottom(36.0);
-    let div_gap = nav.cut_bottom(17.0);
-    ui.p.fill(rect(div_gap.x + 8.0, div_gap.y + 8.0, div_gap.w - 16.0, 1.0), 0.0, c.line);
+    let div_gap = nav.cut_bottom(15.0);
+    ui.p.fill(rect(div_gap.x + 8.0, div_gap.y + 7.0, div_gap.w - 16.0, 1.0), 0.0, c.line);
     nav_row(ui, about_r, Page::About, Page::About == p.root() && !finding);
 
     let main_nav: Vec<Page> = Page::NAV.into_iter().filter(|x| *x != Page::About).collect();
-    let step = (nav.h / main_nav.len() as f32).min(38.0);
+    let div_h = 11.0;
+    let breaks = main_nav.iter().filter(|x| Page::NAV_BREAKS.contains(x)).count() as f32;
+    let step = ((nav.h - breaks * div_h) / main_nav.len() as f32).min(36.0);
     for x in main_nav {
+        if Page::NAV_BREAKS.contains(&x) {
+            let d = nav.cut_top(div_h);
+            ui.p.fill(rect(d.x + 10.0, d.cy(), d.w - 20.0, 1.0), 0.0, c.line);
+        }
         let r = nav.cut_top(step).inset(0.0, 1.0);
         nav_row(ui, r, x, x == p.root() && !finding);
     }
@@ -112,7 +114,36 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let mut a = a.inset(SIDE_PAD, 18.0);
     let mut head = a.cut_top(40.0);
     ui.icon_button(head.cut_right(32.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
-    ui.text(if finding { tr("Find a setting") } else { page(p).1 }, head, 20.0, 600, c.text);
+    if !finding && p != Page::About {
+        let (what, keys) = reset(p);
+        if ui.st.cfg.reset(&keys) != ui.st.cfg {
+            head.cut_right(8.0);
+            let label = tr("Reset");
+            let bw = ui.p.measure(label, 12.5, 600) + 24.0;
+            let btn = head.cut_right(bw).center(bw, 28.0);
+            let spot = ui.button(btn, None, label, Kind::Normal, Act::Open(What::Menu(Menu::Reset(p))));
+            spot.detail = what.into();
+            spot.tip = Some(what.into());
+        }
+    }
+    if finding {
+        ui.text(tr("Find a setting"), head, 20.0, 600, c.text);
+    } else if let Some(parent) = p.parent() {
+        let back = head.cut_left(30.0).center(30.0, 30.0);
+        ui.plate(back, 9.0, c.track);
+        ui.icon_button(back, g::BACK, tr("Back"), Act::Open(What::Settings(parent))).tip = Some(page(parent).1.into());
+        head.cut_left(8.0);
+        let parent_name = page(parent).1;
+        let pw = ui.p.measure(parent_name, 13.5, 500) + 12.0;
+        let crumb = head.cut_left(pw).center(pw, 30.0);
+        ui.spot(crumb, parent_name, 8.0, Act::Open(What::Settings(parent)));
+        ui.center(parent_name, crumb, 13.5, 500, c.dim);
+        ui.p.icon(g::RIGHT, head.cut_left(16.0), 10.0, c.faint);
+        head.cut_left(4.0);
+        ui.text(page(p).1, head, 18.0, 600, c.text);
+    } else {
+        ui.text(page(p).1, head, 20.0, 600, c.text);
+    }
     a.cut_top(10.0);
 
     // Measure the page by laying it out without painting.
@@ -262,11 +293,15 @@ impl List<'_, '_, '_> {
                 let p = self.find.as_mut().and_then(|x| x.page.take()).unwrap();
                 let r = self.a.cut_top(26.0);
                 if !self.dry {
-                    let (name, c) = (page(p).1, self.ui.c);
-                    let w = self.ui.p.measure(name, 12.5, 600) + 28.0;
+                    let c = self.ui.c;
+                    let label = match p.parent() {
+                        Some(parent) => format!("{}  ›  {}", page(parent).1, page(p).1),
+                        None => page(p).1.to_string(),
+                    };
+                    let w = (self.ui.p.measure(&label, 12.5, 600) + 28.0).min(r.w);
                     let pill = rect(r.x - 4.0, r.y, w, r.h);
-                    self.ui.spot(pill, name, 8.0, Act::Open(What::Settings(p)));
-                    self.ui.text(name, pill.inset(8.0, 0.0), 12.5, 600, c.dim);
+                    self.ui.spot(pill, &label, 8.0, Act::Open(What::Settings(p)));
+                    self.ui.text(&label, pill.inset(8.0, 0.0), 12.5, 600, c.dim);
                     self.ui.p.icon(g::RIGHT, rect(pill.right() - 18.0, pill.y, 12.0, pill.h), 9.0, c.dim);
                 }
                 self.a.cut_top(4.0);
@@ -367,6 +402,80 @@ impl List<'_, '_, '_> {
         let p = rect(q.right() - w, q.cy() - 11.0, w, 22.0);
         self.ui.badge(label, p, tone);
         w
+    }
+
+    /// A clickable drill-down row leading to a sub-page, with optional leading icon, status badge, and right-aligned summary.
+    /// Hidden during search so target sub-pages emit their actual matching settings directly.
+    fn drill(&mut self, icon: Option<char>, title: &str, sub: &str, summary: &str, badge: Option<(&str, Tone)>, target: Page) {
+        if self.find.is_some() {
+            return;
+        }
+        let icon_w = if icon.is_some() { 38.0 } else { 0.0 };
+        let badge_w = badge.map_or(0.0, |(lbl, _)| self.ui.p.measure(lbl, 11.5, 600) + 24.0);
+        let sum_w = if summary.is_empty() { 0.0 } else { (self.ui.p.measure(summary, 12.0, 400) + 10.0).min(180.0) };
+        let right_w = 18.0 + sum_w + badge_w;
+        let text_w = (self.a.w - 2.0 * ROW_PAD - icon_w - right_w - 12.0).max(100.0);
+        let (title_h, sub_h, h) = self.measure_text(title, sub, text_w);
+        let r = self.slot(h.max(50.0));
+        if self.dry {
+            return;
+        }
+        let c = self.ui.c;
+        let mut q = r.inset(ROW_PAD, 0.0);
+        if let Some(gl) = icon {
+            let box_r = q.cut_left(28.0).center(28.0, 28.0);
+            self.ui.plate(box_r, 8.0, c.track);
+            self.ui.p.icon(gl, box_r, 14.0, c.accent);
+            q.cut_left(10.0);
+        }
+        let chev = q.cut_right(14.0);
+        self.ui.p.icon(g::RIGHT, chev, 11.0, c.faint);
+        if !summary.is_empty() {
+            q.cut_right(6.0);
+            let sr = q.cut_right(sum_w);
+            self.ui.right(summary, sr, 12.0, 400, c.dim);
+        }
+        if let Some((lbl, tone)) = badge {
+            q.cut_right(8.0);
+            let bw = self.status_badge(q, lbl, tone);
+            q.cut_right(bw);
+        }
+        self.paint_text(q, title, sub, title_h, sub_h, text_w, 400, c.dim);
+        let spot = self.ui.spot(r, title, if self.in_group { 0.0 } else { CARD_RADIUS }, Act::Open(What::Settings(target)));
+        spot.detail = if !summary.is_empty() { summary.into() } else { sub.into() };
+    }
+
+    /// Compact 2-column grid of boolean switches inside a grouped card.
+    /// Falls back to individual rows during search so every toggle stays independently searchable.
+    fn toggle_grid(&mut self, items: &[(&str, &str, bool, fn(&mut Config))]) {
+        if self.find.is_some() {
+            for (title, sub, on, f) in items {
+                self.toggle(title, sub, *on, *f);
+            }
+            return;
+        }
+        for pair in items.chunks(2) {
+            let r = self.slot(44.0);
+            if self.dry {
+                continue;
+            }
+            let half = r.w * 0.5;
+            let left = rect(r.x, r.y, half, r.h);
+            let right = rect(r.x + half, r.y, r.w - half, r.h);
+            if pair.len() == 2 {
+                self.ui.p.fill(rect(r.x + half, r.y + 9.0, 1.0, r.h - 18.0), 0.0, self.ui.c.line);
+            }
+            for (cell, &(title, sub, on, f)) in [left, right].into_iter().zip(pair.iter()) {
+                let q = cell.inset(ROW_PAD, 0.0);
+                self.ui.text(title, rect(q.x, q.y, (q.w - 50.0).max(40.0), q.h), 13.0, 400, self.ui.c.text);
+                self.ui.toggle(cell, ROW_PAD, 0.0, on, title, Act::Set(Rc::new(f)));
+                if !sub.is_empty() {
+                    if let Some(spot) = self.ui.out.spots.last_mut() {
+                        spot.tip = Some(sub.into());
+                    }
+                }
+            }
+        }
     }
 
     fn knob(&mut self, title: &str, sub: &str, k: Knob) {
@@ -999,22 +1108,12 @@ fn keys_of(p: Page) -> &'static [&'static str] {
 pub fn reset(p: Page) -> (&'static str, Vec<&'static str>) {
     match p {
         Page::About => (tr("Reset all settings"), Page::ALL.into_iter().flat_map(keys_of).copied().collect()),
-        p => (tr("Reset this page"), keys_of(p).into()),
+        p => (tr("Reset this page"), keys_of(p).iter().chain(p.children().iter().flat_map(|c| keys_of(*c))).copied().collect()),
     }
 }
 
 fn rows(l: &mut List, p: Page) {
     page_rows(l, p);
-    if p == Page::About {
-        return;
-    }
-    let (what, keys) = reset(p);
-    let cfg = &l.ui.st.cfg;
-    if l.find.is_some() || cfg.reset(&keys) != *cfg {
-        l.card_group_bare(|l| {
-            l.button(what, tr("What you pinned, hid or named stays"), tr("Reset"), Act::Open(What::Menu(Menu::Reset(p))));
-        });
-    }
 }
 
 fn page_rows(l: &mut List, p: Page) {
@@ -2298,6 +2397,47 @@ mod tests {
             let (section, key) = name.split_once('.').unwrap();
             assert!(!first[section][key].is_null(), "{name}");
         }
+    }
+
+    #[test]
+    fn subpage_header_has_back_button_to_parent() {
+        let easel = crate::ui::tests::Easel::new();
+        let st = crate::ui::tests::state();
+        let out = easel.draw(&st, crate::ui::tests::screen(1080.0), (W, H), |ui| draw(ui, Page::Shadows));
+        assert!(
+            out.spots.iter().any(|s| s.r.y < 70.0 && matches!(s.act, Act::Open(What::Settings(Page::Look)))),
+            "expected back/parent breadcrumb spot to Page::Look in header"
+        );
+    }
+
+    #[test]
+    fn top_right_reset_appears_only_when_modified() {
+        let easel = crate::ui::tests::Easel::new();
+        let mut st = crate::ui::tests::state();
+        let has_header_reset = |st: &State, p: Page| {
+            let out = easel.draw(st, crate::ui::tests::screen(1080.0), (W, H), |ui| draw(ui, p));
+            out.spots.iter().any(|s| s.r.y < 70.0 && matches!(s.act, Act::Open(What::Menu(Menu::Reset(q))) if q == p))
+        };
+        assert!(!has_header_reset(&st, Page::Bar));
+        assert!(!has_header_reset(&st, Page::Islands));
+        st.cfg.status.seconds = !st.cfg.status.seconds;
+        assert!(has_header_reset(&st, Page::Islands), "sub-page header should show scoped Reset");
+        assert!(has_header_reset(&st, Page::Bar), "root page header should show Reset when child sub-page differs");
+    }
+
+    #[test]
+    fn drill_and_toggle_grid_primitives_work() {
+        let easel = crate::ui::tests::Easel::new();
+        let st = crate::ui::tests::state();
+        let out = easel.draw(&st, crate::ui::tests::screen(1080.0), (636.0, 400.0), |ui| {
+            let mut l = List { ui, a: rect(0.0, 0.0, 636.0, 400.0), dry: false, warn: false, lost: None, find: None, in_group: false, group_rows: 0, has_group: false };
+            l.card_group_bare(|l| {
+                l.drill(Some(g::BRUSH), "Shadows", "Offsets", "65%", Some(("On", Tone::Good)), Page::Shadows);
+                l.toggle_grid(&[("Music", "Play", true, |c| c.home.media ^= true), ("To do", "", false, |c| c.home.todo ^= true)]);
+            });
+        });
+        assert!(out.spots.iter().any(|s| matches!(s.act, Act::Open(What::Settings(Page::Shadows)))));
+        assert!(out.spots.iter().filter(|s| matches!(s.role, Role::Toggle(_))).count() == 2);
     }
 }
 
