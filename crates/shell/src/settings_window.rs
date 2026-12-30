@@ -183,7 +183,6 @@ impl SettingsWindow {
         }
     }
 
-    #[allow(dead_code)] // Used by Task 5 input routing helpers below.
     fn origin(&self) -> (i32, i32) {
         let mut r = RECT::default();
         if unsafe { GetWindowRect(smooth_platform::util::hwnd(self.hwnd), &mut r) }.is_ok() {
@@ -371,13 +370,12 @@ impl SettingsWindow {
         next
     }
 
-    #[allow(dead_code)] // Wired by Task 5 (input.rs).
     pub fn desktop_point(&self, sx: i32, sy: i32) -> (f32, f32) {
         let (ox, oy) = self.origin();
         ((sx - ox) as f32 / self.scale, (sy - oy) as f32 / self.scale)
     }
 
-    #[allow(dead_code)] // Wired by Task 5 (input.rs).
+    #[allow(dead_code)]
     pub fn on_desktop(&self, (x, y): (f32, f32), r: Rect) -> (i32, i32, Rect) {
         let (ox, oy) = self.origin();
         let px_x = ox + (x * self.scale).round() as i32;
@@ -386,7 +384,6 @@ impl SettingsWindow {
         (px_x, px_y, r_px)
     }
 
-    #[allow(dead_code)] // Wired by Task 5 (input.rs).
     pub fn hit(&self, _st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
         for slot in [Slot::Menu, Slot::Sheet] {
             let Some(f) = self.surface(slot) else { continue };
@@ -396,19 +393,16 @@ impl SettingsWindow {
         None
     }
 
-    #[allow(dead_code)] // Wired by Task 5 (input.rs).
     pub fn spot(&self, slot: Slot, place: Place) -> Option<(&Spot, Rect)> {
         let f = self.surface(slot)?;
         Some((f.page.spot(place)?, f.page.place(place)?.offset(f.rect.x, f.rect.y)))
     }
 
-    #[allow(dead_code)] // Wired by Task 5 (input.rs).
     pub fn edge(&self, slot: Slot, x: f32, y: f32) -> Option<f32> {
         let f = self.surface(slot)?;
         f.page.edge(x - f.rect.x, y - f.rect.y)
     }
 
-    #[allow(dead_code)] // Wired by Task 5 (input.rs).
     pub fn surface(&self, slot: Slot) -> Option<&Surface> {
         match slot {
             Slot::Menu => self.menu.as_ref(),
@@ -417,7 +411,6 @@ impl SettingsWindow {
         }
     }
 
-    #[allow(dead_code)] // Wired by Task 5 (input.rs).
     pub fn surface_mut(&mut self, slot: Slot) -> Option<&mut Surface> {
         match slot {
             Slot::Menu => self.menu.as_mut(),
@@ -426,7 +419,6 @@ impl SettingsWindow {
         }
     }
 
-    #[allow(dead_code)] // Wired by Task 5 (input.rs).
     pub fn with(&mut self, st: &State, motion: Motion, slot: Slot, f: impl FnOnce(&Cx, &mut Surface) -> Result<()>) -> Result<()> {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let Some(surface) = (match slot {

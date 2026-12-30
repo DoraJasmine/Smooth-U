@@ -646,7 +646,6 @@ pub fn set_dark_frame(h: isize, dark: bool) {
     }
 }
 
-#[allow(dead_code)]
 pub fn start_drag(h: isize) {
     unsafe {
         let _ = ReleaseCapture();
