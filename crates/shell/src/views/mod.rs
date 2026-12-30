@@ -96,6 +96,7 @@ pub fn topics(w: &What) -> u32 {
     use topic::*;
     match w {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS | KEYBOARD | WEATHER,
+        What::Island(I::Activity) => PILL | MEDIA | TIMER | AGENDA | APPS | ICONS | CLOCK,
         What::Island(I::Charge) | What::Widget(I::Charge) => CHARGE,
         What::Compact | What::Island(I::Status) => CLOCK | SECOND | NET | SOUND | POWER | WEATHER | PRIVACY | KEYBOARD,
         What::Island(I::Tray) | What::Widget(I::Tray) => TRAY | ICONS,
@@ -169,15 +170,27 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
     let (shell, content) = match w {
         What::Island(I::Pill) => (
             match st.pill(monitor) {
-                Pill::Media => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
                 Pill::Shot => format!("s{}", st.shot.map_or(0, |s| s.id)),
                 Pill::Toast => st.toast.as_ref().map_or(String::new(), |t| format!("t{}{}", t.note.id, t.note.title)),
                 Pill::Hint => st.hint.as_ref().map_or(String::new(), |h| format!("h{}{}", h.what, h.how)),
                 Pill::Idle => format!("{:?}", st.cfg.pill.at_rest),
                 p => format!("{p:?}"),
             },
+            if st.pill_lies(monitor) { "lies".into() } else { String::new() },
+        ),
+        What::Island(I::Activity) => (
+            match st.activity() {
+                Some(Pill::Media) => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
+                Some(Pill::Agents) => {
+                    let list = st.busy_agents();
+                    let first = list.first().map(|a| (a.id.as_str(), a.phase.waits()));
+                    format!("a{}{:?}", list.len(), first)
+                }
+                Some(p) => format!("{p:?}"),
+                None => String::new(),
+            },
             match st.keys {
-                _ if st.pill(monitor) != Pill::Media => String::new(),
+                _ if st.activity() != Some(Pill::Media) => String::new(),
                 Some(k) if k.monitor == monitor => "keys".into(),
                 _ => {
                     if bar::singing(st) {
@@ -186,7 +199,7 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
                         String::new()
                     }
                 }
-            } + if st.pill_lies(monitor) { " lies" } else { "" },
+            } + if st.activity_lies(monitor) { " lies" } else { "" },
         ),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Note => (st.toast.as_ref().map_or(String::new(), |t| format!("note{}{}", t.note.id, t.note.title)), String::new()),
@@ -327,17 +340,23 @@ mod tests {
         let tip = |t: &str| What::Tip(t.into());
         assert_eq!(change(&key(&st, &tip("12 MB/s"), 0), &key(&st, &tip("13 MB/s"), 0)), Change::InPlace);
         assert!(flows(&tip("#ff0000"), &tip("#ff0011")) && !flows(&tip("One icon"), &tip("Another")));
-        let pill = |st: &State, monitor| key(st, &What::Island(smooth_core::config::Island::Pill), monitor);
+        let act = |st: &State, monitor| key(st, &What::Island(smooth_core::config::Island::Activity), monitor);
         st.track = Some(crate::state::tests::track("player", true));
-        let plain = pill(&st, 1);
+        let plain = act(&st, 1);
         st.keys = Some(Keys { monitor: 1, width: 200.0, hold: false });
-        assert_eq!((change(&plain, &pill(&st, 1)), change(&plain, &pill(&st, 2))), (Change::Content, Change::InPlace));
+        assert_eq!((change(&plain, &act(&st, 1)), change(&plain, &act(&st, 2))), (Change::Content, Change::InPlace));
         // The words take the place of the title, and that of the next line is no news.
         let line = |at| smooth_core::lyrics::Line { at, text: "La".into() };
         st.lyrics = Some([line(0.0), line(1.0)].into());
-        let words = pill(&st, 2);
-        assert_eq!((change(&plain, &words), change(&words, &pill(&st, 1))), (Change::Content, Change::Content));
+        let words = act(&st, 2);
+        assert_eq!((change(&plain, &words), change(&words, &act(&st, 1))), (Change::Content, Change::Content));
         st.track.as_mut().unwrap().position = 1.5;
-        assert_eq!(change(&words, &pill(&st, 2)), Change::InPlace);
+        assert_eq!(change(&words, &act(&st, 2)), Change::InPlace);
+        // Switching activity kind or track title triggers a page transition.
+        let other_track = {
+            st.track.as_mut().unwrap().title = "Next".into();
+            act(&st, 2)
+        };
+        assert_eq!(change(&words, &other_track), Change::Page);
     }
 }

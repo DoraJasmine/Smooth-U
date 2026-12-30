@@ -559,3 +559,72 @@ test('requests.answer permission refusal returns 409 and flips canAnswer to fals
   const health = JSON.parse((await plugin.request(LISTENER_NAME, { path: '/health' })).body)
   assert.equal(health.canAnswer, false)
 })
+
+test('session stop/close lifecycle events refresh bridge state promptly', async () => {
+  let sessions = [makeSession({ id: 'sess_stop', state: 'running', doing: 'execute' })]
+  const plugin = loadPlugin(PLUGIN_DIR, {
+    sessionsList: () => ({ sessions }),
+  })
+  await flush()
+
+  let state = JSON.parse((await plugin.request(LISTENER_NAME, { path: '/state' })).body)
+  assert.equal(state.sessions[0].state, 'running')
+
+  // Simulate session stopping without emitting session.turnEnded.
+  sessions = [makeSession({ id: 'sess_stop', state: 'closed', doing: null })]
+  await plugin.emit('session.closed', { session: sessions[0] })
+  await plugin.advance(250)
+  await flush()
+
+  state = JSON.parse((await plugin.request(LISTENER_NAME, { path: '/state' })).body)
+  assert.equal(state.sessions[0].state, 'closed')
+})
+
+test('active-session watchdog polls every 10s while active and cancels when idle', async () => {
+  let sessions = [makeSession({ id: 'sess_watch', state: 'running', doing: 'working' })]
+  let listCalls = 0
+  const plugin = loadPlugin(PLUGIN_DIR, {
+    sessionsList: () => {
+      listCalls += 1
+      return { sessions }
+    },
+  })
+  await flush()
+  const callsAfterStart = listCalls
+  assert.ok(plugin.pendingTimers() <= 2, `expected at most 2 timers while active, got ${plugin.pendingTimers()}`)
+
+  // Session ends silently (no event emitted): 10s watchdog should detect it well before 60s limits poll.
+  sessions = [makeSession({ id: 'sess_watch', state: 'ready', doing: null, background: null })]
+  await plugin.advance(10_000)
+  await flush()
+
+  assert.ok(listCalls > callsAfterStart, 'expected 10s active watchdog to refresh sessions')
+  const state = JSON.parse((await plugin.request(LISTENER_NAME, { path: '/state' })).body)
+  assert.equal(state.sessions[0].state, 'ready')
+
+  // Once idle, watchdog must stop: advancing another 20s must not trigger extra polls.
+  const callsWhenIdle = listCalls
+  await plugin.advance(20_000)
+  await flush()
+  assert.equal(listCalls, callsWhenIdle, 'watchdog should not poll while idle')
+  assert.equal(plugin.pendingTimers(), 1, 'only the 60s limits poll timer should remain when idle')
+})
+
+test('terminal failed/errored sessions do not keep 10s active watchdog running', async () => {
+  const sessions = [
+    makeSession({ id: 'sess_err', state: 'failed', attention: 'error', doing: null, background: null }),
+  ]
+  let listCalls = 0
+  const plugin = loadPlugin(PLUGIN_DIR, {
+    sessionsList: () => {
+      listCalls += 1
+      return { sessions }
+    },
+  })
+  await flush()
+  const callsAfterStart = listCalls
+  assert.equal(plugin.pendingTimers(), 1, 'failed session must not arm 10s active watchdog')
+  await plugin.advance(20_000)
+  await flush()
+  assert.equal(listCalls, callsAfterStart, 'failed session must not trigger 10s watchdog polls')
+})

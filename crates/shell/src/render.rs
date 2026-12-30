@@ -140,7 +140,10 @@ fn over(st: &State) -> Toast {
 }
 
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
-    let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
+    let page = |s: &str| {
+        let key = s.replace('-', "");
+        Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == key)
+    };
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
@@ -513,7 +516,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 st.players = vec![player(1, "MSEdge"), player(2, "Spotify.exe")];
                 st.cfg.pill.quiet = vec!["MSEdge".into()];
                 st.drafts.insert(Field::Words, TextBox::new("Back at two"));
-                st.drafts.insert(Field::Find, TextBox::new(tr("Pill")));
+                st.preview.pick(Island::Pill);
                 What::Settings(Page::Islands)
             }
             Some(("settings", p)) => {

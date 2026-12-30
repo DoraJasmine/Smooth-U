@@ -14,6 +14,7 @@ const STATUS_VIEW_ID = 'status'
 const ANSWER_FROM = 'Smooth U'
 
 const REFRESH_DEBOUNCE_MS = 200
+const ACTIVE_POLL_MS = 10_000
 const LIMITS_POLL_MS = 60_000
 const REQUEST_TTL_MS = 30 * 60_000
 const MAX_PENDING_REQUESTS = 50
@@ -74,6 +75,8 @@ let refreshAgain = false
 let pendingLimitsRefresh = false
 /** @type {number | null} */
 let limitsTimer = null
+/** @type {number | null} */
+let activePollTimer = null
 /** @type {Promise<void> | null} */
 let initialRefreshPromise = null
 
@@ -648,7 +651,46 @@ async function runRefresh(opts = {}) {
     } while (refreshAgain)
   } finally {
     refreshInFlight = false
+    syncActivePoll()
   }
+}
+
+/**
+ * Check whether any cached session has live non-terminal work (excluding terminal `failed`/`error` states)
+ * or active background subagents/workflows.
+ * @returns {boolean}
+ */
+function hasActiveWork() {
+  return cachedSessions.some(
+    (s) =>
+      s.state === 'running' ||
+      s.state === 'starting' ||
+      s.state === 'awaiting_permission' ||
+      s.state === 'auth_required' ||
+      s.attention === 'permission' ||
+      s.attention === 'question' ||
+      s.waiting > 0 ||
+      Boolean(s.background && (s.background.subagents > 0 || s.background.workflows > 0 || s.background.reportsBack)),
+  )
+}
+
+/**
+ * Gentle setTimeout watchdog while sessions are active so dropped turn-end events self-heal within 10s.
+ * Cancels immediately once all sessions are idle (never uses setInterval).
+ */
+function syncActivePoll() {
+  if (!hasActiveWork()) {
+    if (activePollTimer !== null) {
+      clearTimeout(activePollTimer)
+      activePollTimer = null
+    }
+    return
+  }
+  if (activePollTimer !== null) return
+  activePollTimer = setTimeout(() => {
+    activePollTimer = null
+    void runRefresh()
+  }, ACTIVE_POLL_MS)
 }
 
 /**
@@ -1122,6 +1164,10 @@ const SESSION_EVENTS = [
   'session.archived',
   'session.unarchived',
   'session.pullRequestChanged',
+  'session.closed',
+  'session.stopped',
+  'session.deleted',
+  'session.stateChanged',
 ]
 
 for (const eventName of SESSION_EVENTS) {

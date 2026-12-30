@@ -44,10 +44,16 @@ pub(super) struct Flow<'u, 'a, 'p> {
 impl<'a, 'p> Flow<'_, 'a, 'p> {
     /// An island that runs down is as wide as others are high, so texts have a line each.
     fn new<'u>(ui: Option<&'u mut Ui<'a, 'p>>, sh: &'u Shared, st: &State, ctx: Ctx, i: Island) -> Flow<'u, 'a, 'p> {
-        let down = st.cfg.bar.edge.upright() && (i != Island::Pill || !st.pill_lies(ctx.monitor));
+        let down = st.cfg.bar.edge.upright()
+            && match i {
+                Island::Pill => !st.pill_lies(ctx.monitor),
+                Island::Activity => !st.activity_lies(ctx.monitor),
+                _ => true,
+            };
         let h = match i {
             Island::Pill if down => PILL_H,
             Island::Pill => pill_height(st, ctx.monitor),
+            Island::Activity => PILL_H,
             _ => H,
         };
         Flow { ui, sh, c: st.pal, x: 0.0, h, down }
@@ -116,6 +122,20 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 pub fn pill_slot(st: &State, sh: &Shared) -> f32 {
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: true };
     brief(&mut f, st, st.pill_rest());
+    f.x.ceil()
+}
+/// How much of an upright bar the companion activity pill keeps at rest.
+pub fn activity_slot(st: &State, sh: &Shared) -> f32 {
+    let Some(a) = st.activity() else { return 0.0 };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: true };
+    brief(&mut f, st, a);
+    f.x.ceil()
+}
+/// How wide the companion activity pill is when it lies horizontally.
+pub fn activity_width(st: &State, sh: &Shared, ctx: Ctx) -> f32 {
+    let Some(a) = st.activity() else { return 0.0 };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: false };
+    says(&mut f, st, ctx, a, 0.0);
     f.x.ceil()
 }
 /// How wide the pill is when it lies, also while it does not.
@@ -239,14 +259,17 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
     match i {
         Island::Pill => Some(match st.pill(monitor) {
             Pill::Toast => super::note::whole(st.toast.as_ref()?),
+            Pill::Hint => (st.hint.as_ref().map(|h| format!("{} {}", h.what, h.how).trim().into())?, Act::Toggle(What::Home)),
+            Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
+            Pill::Code => (pair(tr("Copy"), &st.code.as_ref()?.digits), Act::CopyCode),
+            _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
+        }),
+        Island::Activity => Some(match st.activity()? {
             Pill::Agents => match st.busy_agents()[..] {
                 [a] => (pair(&a.title, doing(a.phase)), Act::Agent(a.id.clone())),
                 [a, ..] if a.by != Maker::T3 => (a.by.name().into(), Act::Agent(a.id.clone())),
                 _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
             },
-            Pill::Hint => (st.hint.as_ref().map(|h| format!("{} {}", h.what, h.how).trim().into())?, Act::Toggle(What::Home)),
-            Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
-            Pill::Code => (pair(tr("Copy"), &st.code.as_ref()?.digits), Act::CopyCode),
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(if st.cfg.pill.player { What::Player } else { What::Home })),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
@@ -648,6 +671,18 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island, mini: bool) {
     match i {
         Island::Pill if f.down => return brief(f, st, st.pill(ctx.monitor)),
         Island::Pill => return pill(f, st, ctx),
+        Island::Activity if f.down => {
+            if let Some(a) = st.activity() {
+                brief(f, st, a);
+            }
+            return;
+        }
+        Island::Activity => {
+            if let Some(a) = st.activity() {
+                says(f, st, ctx, a, 0.0);
+            }
+            return;
+        }
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
@@ -1939,11 +1974,12 @@ mod tests {
                 assert!(h > 0.0 || i == Island::Tray, "{i:?}");
             }
             assert_eq!(size(&st, &sh, ctx, Island::Pill).1, pill_slot(&st, &sh));
+            assert_eq!(size(&st, &sh, ctx, Island::Activity).1, activity_slot(&st, &sh));
             // Pointed at it says all, and is as wide as on a bar that lies.
-            st.keys = Some(Keys { monitor: 0, width: pill_width(&st, &sh, ctx), hold: false });
-            let told = size(&st, &sh, ctx, Island::Pill);
+            st.keys = Some(Keys { monitor: 0, width: activity_width(&st, &sh, ctx), hold: false });
+            let told = size(&st, &sh, ctx, Island::Activity);
             st.cfg.bar.edge = Edge::Bottom;
-            assert_eq!(told, size(&st, &sh, ctx, Island::Pill));
+            assert_eq!(told, size(&st, &sh, ctx, Island::Activity));
         }
     }
 
@@ -2013,5 +2049,25 @@ mod tests {
         assert_eq!(super::spaced("482913"), "482 913");
         assert_eq!(super::spaced("1234"), "1234");
         assert_eq!(super::spaced("AB-12-CD"), "AB-12-CD");
+    }
+    #[test]
+    fn main_pill_opens_home_while_activity_opens_agent_or_player() {
+        use super::*;
+        use smooth_core::agents::{Agent, Maker, Phase};
+        use smooth_core::config::Agents;
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 4, monitor: 0, w: 1920.0, h: 1080.0 };
+        let mut st = State::new(Default::default(), plain());
+        st.cfg.alerts.kettu = Agents::All;
+        st.agents = Some(vec![Agent { id: "sess_1".into(), title: "Fix".into(), project: "Smooth-U".into(), run: "1".into(), phase: Phase::Working, by: Maker::Kettu, within: vec![] }]);
+        assert!(matches!(whole(&st, Island::Pill, 0), Some((_, Act::Toggle(What::Home)))));
+        assert!(matches!(whole(&st, Island::Activity, 0), Some((_, Act::Agent(ref id))) if id == "sess_1"));
+        let act_size = size(&st, &sh, ctx, Island::Activity);
+        assert!(act_size.0 > 0.0 && act_size.1 == PILL_H, "{act_size:?}");
+
+        st.cfg.pill.player = true;
+        st.track = Some(crate::state::tests::track("music", true));
+        assert!(matches!(whole(&st, Island::Pill, 0), Some((_, Act::Toggle(What::Home)))));
+        assert!(matches!(whole(&st, Island::Activity, 0), Some((_, Act::Toggle(What::Player)))));
     }
 }

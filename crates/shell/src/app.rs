@@ -1671,7 +1671,7 @@ impl App {
         if let Some(d) = st.song_news(t.as_ref()).filter(|_| st.keys.is_none()) {
             st.song_until = Some(Instant::now() + d);
             for s in &self.screens {
-                s.land(Island::Pill, self.motion);
+                s.land(Island::Activity, self.motion);
             }
         }
         st.silent = t.as_ref().filter(|t| !t.playing).map(|_| st.silent.unwrap_or_else(Instant::now));
@@ -2433,23 +2433,23 @@ impl App {
         let next = self.st.lyrics.as_ref()?.iter().find(|l| l.at > now)?;
         Some(((next.at - now) * 1000.0) as u64 + 5)
     }
-    /// Can music be seen in the pill of some screen? Next to a game it can, on another one.
+    /// Can music be seen in the companion activity pill of some screen? Next to a game it can, on another one.
     fn sees_music(&self) -> bool {
-        self.visible && self.screens.iter().any(|s| s.side.shows(Island::Pill) && self.st.pill(s.m.id) == Pill::Media)
+        self.visible && self.screens.iter().any(|s| s.side.shows(Island::Activity) && self.st.activity() == Some(Pill::Media))
     }
     /// Whether somebody can see in the pill how far the song is.
     fn progress(&self) -> bool {
         self.st.cfg.pill.progress && self.sees_music()
     }
-    /// The screen where the pointer is on music in the pill, and how wide that is. On an upright bar the pill has more to
-    /// say than there is room for, whatever it is.
+    /// The screen where the pointer is on music in the companion activity pill, and how wide that is. On an upright bar
+    /// the companion pill has more to say than there is room for, whatever it is.
     fn over_music(&self) -> Option<(isize, f32)> {
-        let (win, slot @ Slot::Bar(Island::Pill), _) = self.hover? else { return None };
+        let (win, slot @ Slot::Bar(Island::Activity), _) = self.hover? else { return None };
         let s = self.screens.iter().find(|s| s.input == win)?;
-        let f = s.surface(slot).filter(|f| f.what == What::Island(Island::Pill))?;
-        let what = self.st.pill(s.m.id);
+        let f = s.surface(slot).filter(|f| f.what == What::Island(Island::Activity))?;
+        let what = self.st.activity()?;
         if s.edge.upright() {
-            return matches!(what, Pill::Media | Pill::Timer | Pill::Next(..) | Pill::Agents).then(|| (s.m.id, bar::pill_width(&self.st, &self.gfx.shared, s.ctx)));
+            return matches!(what, Pill::Media | Pill::Timer | Pill::Next(..) | Pill::Agents).then(|| (s.m.id, bar::activity_width(&self.st, &self.gfx.shared, s.ctx)));
         }
         (self.st.cfg.pill.keys && what == Pill::Media).then_some((s.m.id, f.rect.w))
     }
@@ -2871,17 +2871,7 @@ impl App {
     /// Has the pill something to say that is worth coming out for? Over a video only the volume and the brightness are,
     /// unless notifications are wanted there too.
     fn news(&self, monitor: isize, full: bool) -> bool {
-        let (st, now) = (&self.st, Instant::now());
-        let secs = Duration::from_secs(if st.cfg.alerts.seconds == 0 { 6 } else { st.cfg.alerts.seconds.into() });
-        // A code is offered for longer than anyone wants the pill in the way.
-        let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
-        let shot = st.shot.is_some_and(|s| s.until > now) || st.hint.as_ref().is_some_and(|h| h.until > now);
-        let song = st.music().is_some() && st.song_until.is_some_and(|t| t > now);
-        let typing = st.keyboard_until.is_some_and(|t| t > now);
-        let level = [st.volume_until, st.light.map(|l| l.1)].into_iter().flatten().any(|t| t > now);
-        let toast = st.cfg.alerts.card == Corner::Off && st.toast.as_ref().is_some_and(|t| t.until.is_none_or(|d| d > now));
-        let told = st.tells(monitor) && (code || toast);
-        level || (!full || st.cfg.alerts.over_full) && told || !full && (shot || song || typing)
+        pill_has_news(&self.st, monitor, full)
     }
     /// Where the pointer is on the desktop, or where a finger was a moment ago. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -3046,13 +3036,7 @@ impl App {
             Some(p) => p.monitor,
             None => self.here(),
         });
-        let island = match &what {
-            What::Widget(i) => *i,
-            What::Weather | What::Calendar | What::Quick(_) => Island::Status,
-            What::Start if floats(&self.st, &what) => Island::Apps,
-            What::Windows(_) => Island::Apps,
-            _ => Island::Pill,
-        };
+        let island = panel_anchor_island(&self.st, &what);
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
             if !floats(&self.st, &what) {
@@ -3750,51 +3734,25 @@ impl App {
         if self.st.cfg.alerts.of(Maker::Kettu) == Agents::Off {
             return;
         }
-        match res {
-            Ok(None) => {}
-            Ok(Some(reading)) => {
-                let source = reading.source;
-                let data = reading.data;
-                let was_source = self.st.kettu_source;
-                self.st.kettu_source = Some(source);
-                self.st.kettu_rev = if matches!(source, os::kettu::Source::Bridge) { Some(data.rev) } else { None };
-                self.st.kettu_can_answer = data.can_answer;
-                self.st.kettu_links = data.links.into_iter().collect();
-                let active: HashSet<&str> = data.requests.iter().map(|r| r.id.as_str()).collect();
-                self.st.kettu_answered.retain(|id| active.contains(id.as_str()));
-                self.kettu_toasted.retain(|id| active.contains(id.as_str()));
-                let new_reqs: Vec<_> = data.requests.iter().filter(|r| !self.st.kettu_answered.contains(&r.id) && self.kettu_toasted.insert(r.id.clone())).cloned().collect();
-                self.st.kettu_requests = data.requests;
-                if was_source != self.st.kettu_source {
-                    self.dirty |= topic::VIEW;
-                }
-                let list = smooth_core::agents::agents(&data.rows, Maker::Kettu);
-                let suppress_approval = self.st.kettu_can_answer && !new_reqs.is_empty();
-                self.agents_inner(Maker::Kettu, Some(list), suppress_approval);
-                if self.st.kettu_can_answer && !self.quiet() {
-                    let app = self.st.app_by(Maker::Kettu).map_or(String::new(), |a| a.id.clone());
-                    for req in new_reqs {
-                        let title = if req.title.is_empty() { Maker::Kettu.name().to_string() } else { req.title };
-                        let body = if !req.command.is_empty() {
-                            req.command
-                        } else if !req.tool.is_empty() {
-                            req.tool
-                        } else {
-                            req.kind
-                        };
-                        let t = self.say_long(&title, &body, To::KettuRequest { session: None, request: req.id });
-                        t.note.app = Maker::Kettu.name().into();
-                        t.note.aumid = app.clone();
-                    }
-                }
-            }
-            Err(_) => {
-                self.st.kettu_rev = None;
-                if self.st.kettu_source.is_some() {
-                    self.st.kettu_source = None;
-                    self.st.kettu_can_answer = false;
-                    self.dirty |= topic::VIEW;
-                }
+        let Some((list, new_reqs)) = apply_kettu(&mut self.st, &mut self.kettu_toasted, &mut self.dirty, res) else {
+            return;
+        };
+        let suppress_approval = self.st.kettu_can_answer && !new_reqs.is_empty();
+        self.agents_inner(Maker::Kettu, list, suppress_approval);
+        if self.st.kettu_can_answer && !self.quiet() {
+            let app = self.st.app_by(Maker::Kettu).map_or(String::new(), |a| a.id.clone());
+            for req in new_reqs {
+                let title = if req.title.is_empty() { Maker::Kettu.name().to_string() } else { req.title };
+                let body = if !req.command.is_empty() {
+                    req.command
+                } else if !req.tool.is_empty() {
+                    req.tool
+                } else {
+                    req.kind
+                };
+                let t = self.say_long(&title, &body, To::KettuRequest { session: None, request: req.id });
+                t.note.app = Maker::Kettu.name().into();
+                t.note.aumid = app.clone();
             }
         }
     }
@@ -4331,6 +4289,86 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
     (listening && playing).then_some(incoming)
 }
 
+/// Transient notices on `Island::Pill` that warrant peeking an auto-hidden bar via `Side::Pill`.
+/// Persistent music/timer/agent states live on `Island::Activity` and follow `Side::Here`.
+fn pill_has_news(st: &State, monitor: isize, full: bool) -> bool {
+    let now = Instant::now();
+    let secs = Duration::from_secs(if st.cfg.alerts.seconds == 0 { 6 } else { st.cfg.alerts.seconds.into() });
+    // A code is offered for longer than anyone wants the pill in the way.
+    let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
+    let shot = st.shot.is_some_and(|s| s.until > now) || st.hint.as_ref().is_some_and(|h| h.until > now);
+    let typing = st.keyboard_until.is_some_and(|t| t > now);
+    let level = [st.volume_until, st.light.map(|l| l.1)].into_iter().flatten().any(|t| t > now);
+    let toast = st.cfg.alerts.card == Corner::Off && st.toast.as_ref().is_some_and(|t| t.until.is_none_or(|d| d > now));
+    let told = st.tells(monitor) && (code || toast);
+    level || (!full || st.cfg.alerts.over_full) && told || !full && (shot || typing)
+}
+
+/// Which bar island a newly opened panel anchors to when `from` is not explicitly supplied.
+fn panel_anchor_island(st: &State, what: &What) -> Island {
+    match what {
+        What::Widget(i) => *i,
+        What::Weather | What::Calendar | What::Quick(_) => Island::Status,
+        What::Start if floats(st, what) => Island::Apps,
+        What::Windows(_) => Island::Apps,
+        What::Player if st.activity() == Some(Pill::Media) => Island::Activity,
+        _ => Island::Pill,
+    }
+}
+
+/// Applies a Kettu bridge/snapshot reading to `st`, returning the updated `Maker::Kettu` agents list and new
+/// approval requests to toast. Clears stale Kettu agents on disconnect (`Err`) or offline snapshot (`!online`).
+fn apply_kettu(
+    st: &mut State,
+    toasted: &mut HashSet<String>,
+    dirty: &mut u32,
+    res: std::result::Result<Option<os::kettu::Reading>, String>,
+) -> Option<(Option<Vec<Agent>>, Vec<smooth_core::kettu::PendingRequest>)> {
+    match res {
+        Ok(None) => None,
+        Ok(Some(reading)) => {
+            let source = reading.source;
+            let data = reading.data;
+            let was_source = st.kettu_source;
+            st.kettu_source = Some(source);
+            st.kettu_rev = if matches!(source, os::kettu::Source::Bridge) { Some(data.rev) } else { None };
+            if was_source != st.kettu_source {
+                *dirty |= topic::VIEW;
+            }
+            if !data.online {
+                st.kettu_can_answer = false;
+                st.kettu_links.clear();
+                st.kettu_requests.clear();
+                st.kettu_answered.clear();
+                toasted.clear();
+                return Some((Some(Vec::new()), Vec::new()));
+            }
+            st.kettu_can_answer = data.can_answer;
+            st.kettu_links = data.links.into_iter().collect();
+            let active: HashSet<&str> = data.requests.iter().map(|r| r.id.as_str()).collect();
+            st.kettu_answered.retain(|id| active.contains(id.as_str()));
+            toasted.retain(|id| active.contains(id.as_str()));
+            let new_reqs: Vec<_> = data.requests.iter().filter(|r| !st.kettu_answered.contains(&r.id) && toasted.insert(r.id.clone())).cloned().collect();
+            st.kettu_requests = data.requests;
+            let list = smooth_core::agents::agents(&data.rows, Maker::Kettu);
+            Some((Some(list), new_reqs))
+        }
+        Err(_) => {
+            st.kettu_rev = None;
+            if st.kettu_source.is_some() {
+                st.kettu_source = None;
+                *dirty |= topic::VIEW;
+            }
+            st.kettu_can_answer = false;
+            st.kettu_links.clear();
+            st.kettu_requests.clear();
+            st.kettu_answered.clear();
+            toasted.clear();
+            Some((None, Vec::new()))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4429,5 +4467,80 @@ mod tests {
         assert!(!power_source_changed(base, Some(bat(80, true, false, false, Some(240)))));
         assert!(!power_source_changed(base, Some(bat(81, true, false, false, None))));
         assert!(!power_source_changed(None, None));
+    }
+
+    #[test]
+    fn kettu_clears_working_agents_on_disconnect_and_offline_snapshot() {
+        let mut st = State::new(Config::default(), util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.cfg.alerts.kettu = Agents::All;
+        let mut toasted = HashSet::new();
+        let mut dirty = 0u32;
+        let running_row = smooth_core::agents::Row { id: "s1".into(), title: "Work".into(), project: "Smooth-U".into(), status: "running".into(), ..Default::default() };
+        let req = smooth_core::kettu::PendingRequest { id: "r1".into(), title: "Run".into(), ..Default::default() };
+
+        // 1. Live bridge reading populates working agent & pending request.
+        let bridge = os::kettu::Reading {
+            source: os::kettu::Source::Bridge,
+            data: smooth_core::kettu::BridgeReading {
+                rev: 5,
+                can_answer: true,
+                rows: vec![running_row.clone()],
+                links: vec![("s1".into(), smooth_core::kettu::SessionLink { session_id: "s1".into(), host_id: None })],
+                requests: vec![req.clone()],
+                limits: vec![],
+                online: true,
+            },
+        };
+        let (agents_opt, new_reqs) = apply_kettu(&mut st, &mut toasted, &mut dirty, Ok(Some(bridge))).unwrap();
+        let list = agents_opt.unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].phase, Phase::Working);
+        assert_eq!(new_reqs.len(), 1);
+        assert_eq!(st.kettu_source, Some(os::kettu::Source::Bridge));
+
+        // 2. Bridge error clears source, links, requests, and returns None agents to drop stale working sessions.
+        let (agents_opt, new_reqs) = apply_kettu(&mut st, &mut toasted, &mut dirty, Err("connection refused".into())).unwrap();
+        assert!(agents_opt.is_none());
+        assert!(new_reqs.is_empty());
+        assert_eq!(st.kettu_source, None);
+        assert_eq!(st.kettu_rev, None);
+        assert!(!st.kettu_can_answer);
+        assert!(st.kettu_links.is_empty());
+        assert!(st.kettu_requests.is_empty());
+        assert!(toasted.is_empty());
+
+        // 3. Offline snapshot fallback with stale activeSessions clears working agents instead of keeping them stuck.
+        let offline = os::kettu::Reading {
+            source: os::kettu::Source::Snapshot,
+            data: smooth_core::kettu::BridgeReading {
+                rev: 9,
+                can_answer: false,
+                rows: vec![running_row],
+                links: vec![("s1".into(), smooth_core::kettu::SessionLink { session_id: "s1".into(), host_id: None })],
+                requests: vec![req],
+                limits: vec![],
+                online: false,
+            },
+        };
+        let (agents_opt, new_reqs) = apply_kettu(&mut st, &mut toasted, &mut dirty, Ok(Some(offline))).unwrap();
+        assert_eq!(agents_opt, Some(vec![]));
+        assert!(new_reqs.is_empty());
+        assert_eq!(st.kettu_source, Some(os::kettu::Source::Snapshot));
+        assert!(st.kettu_links.is_empty());
+        assert!(st.kettu_requests.is_empty());
+    }
+
+    #[test]
+    fn song_news_does_not_peek_idle_main_pill_and_player_anchors_to_activity() {
+        let mut st = State::new(Config::default(), util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.track = Some(crate::state::tests::track("music", true));
+        st.song_until = Some(Instant::now() + Duration::from_secs(5));
+        assert!(!pill_has_news(&st, 0, false), "song_until should not wake Side::Pill for the idle greeting pill");
+        assert_eq!(panel_anchor_island(&st, &What::Player), Island::Activity);
+
+        st.volume_until = Some(Instant::now() + Duration::from_secs(5));
+        assert!(pill_has_news(&st, 0, false), "transient volume overlay still wakes Side::Pill");
+        st.track = None;
+        assert_eq!(panel_anchor_island(&st, &What::Player), Island::Pill);
     }
 }

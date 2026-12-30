@@ -810,6 +810,7 @@ fn island_glyph(island: Island) -> char {
         Island::ScreenTime => g::TIMER,
         Island::Wallpaper => g::PICTURE,
         Island::Charge => g::DEVICE,
+        Island::Activity => g::BOLT,
         Island::ShowDesktop | Island::Desktops | Island::Gpu => g::SCREEN,
     }
 }
@@ -871,6 +872,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Wallpaper => tr("Wallpaper"),
         Island::Charge => tr("Device charge"),
         Island::ShowDesktop => tr("Show desktop"),
+        Island::Activity => tr("Pill"),
     }
 }
 
@@ -879,16 +881,9 @@ fn keys_of(p: Page) -> &'static [&'static str] {
     match p {
         Page::General => &["general.language", "general.size", "general.replace_taskbar", "games.step_aside", "tools.task_manager", "tools.file_manager", "tools.settings"],
         Page::Look => &["look.theme", "look.glass", "look.tint", "look.accent", "look.album_colour"],
-        Page::Liquid => &[
-            "look.glass_refraction",
-            "look.glass_depth",
-            "look.glass_dispersion",
-            "look.glass_frost",
-            "look.glass_light_angle",
-            "look.glass_light_intensity",
-            "look.glass_splay",
-            "look.glass_border",
-        ],
+        Page::Liquid => {
+            &["look.glass_refraction", "look.glass_depth", "look.glass_dispersion", "look.glass_frost", "look.glass_light_angle", "look.glass_light_intensity", "look.glass_splay", "look.glass_border"]
+        }
         Page::Shadows => &["look.shadows", "bar.shadow"],
         Page::Motion => &["look.corners", "look.border", "look.font", "look.animations", "look.style", "look.speed", "look.marquee", "look.saving"],
         Page::Bar => &[
@@ -1186,11 +1181,7 @@ fn look(l: &mut List) {
         if own && st.look.transparency && cfg.look.glass == Glass::Liquid {
             l.drill(Some(g::BRUSH), tr("Liquid"), tr("Glass"), "", Some((tr("On"), Tone::Accent)), Page::Liquid);
         }
-        let shadow_sum = if own {
-            format!("{} · {}%", percent(cfg.look.shadows), cfg.bar.shadow.opacity)
-        } else {
-            format!("{}%", cfg.bar.shadow.opacity)
-        };
+        let shadow_sum = if own { format!("{} · {}%", percent(cfg.look.shadows), cfg.bar.shadow.opacity) } else { format!("{}%", cfg.bar.shadow.opacity) };
         l.drill(Some(g::BRUSH), tr("Shadows"), "", &shadow_sum, None, Page::Shadows);
 
         let motion_sum = if !st.moves() {
@@ -1415,11 +1406,7 @@ fn bar(l: &mut List) {
         let active = Island::ALL.iter().filter(|&&i| island_active(cfg, i)).count();
         let summary = format!("{active} / {}", Island::ALL.len());
         l.drill(Some(g::ISLANDS), tr("Islands"), "", &summary, None, Page::Islands);
-        let hide_sum = if cfg.compact.enabled {
-            format!("{} · {}", hide_label(cfg.bar.hide), tr("Compact status bar"))
-        } else {
-            hide_label(cfg.bar.hide).to_string()
-        };
+        let hide_sum = if cfg.compact.enabled { format!("{} · {}", hide_label(cfg.bar.hide), tr("Compact status bar")) } else { hide_label(cfg.bar.hide).to_string() };
         l.drill(Some(g::HIDE), tr("Hide by itself"), "", &hide_sum, None, Page::BarHide);
     });
 }
@@ -1548,7 +1535,11 @@ fn islands(l: &mut List) {
             if !finding {
                 island_placement_row(l, Island::Disk);
                 if !cfg.bar.edge.upright() {
-                    l.pick(tr("Meters"), tr("Memory, processor and the like"), picks!(cfg.bar.meters, bar.meters; tr("Full") => Meters::Full, tr("Compact") => Meters::Compact, tr("Only the number") => Meters::Number));
+                    l.pick(
+                        tr("Meters"),
+                        tr("Memory, processor and the like"),
+                        picks!(cfg.bar.meters, bar.meters; tr("Full") => Meters::Full, tr("Compact") => Meters::Compact, tr("Only the number") => Meters::Number),
+                    );
                 }
             }
             l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
@@ -1568,7 +1559,11 @@ fn islands(l: &mut List) {
             if !finding {
                 island_placement_row(l, Island::Network);
                 if !cfg.bar.edge.upright() {
-                    l.pick(tr("Meters"), tr("Memory, processor and the like"), picks!(cfg.bar.meters, bar.meters; tr("Full") => Meters::Full, tr("Compact") => Meters::Compact, tr("Only the number") => Meters::Number));
+                    l.pick(
+                        tr("Meters"),
+                        tr("Memory, processor and the like"),
+                        picks!(cfg.bar.meters, bar.meters; tr("Full") => Meters::Full, tr("Compact") => Meters::Compact, tr("Only the number") => Meters::Number),
+                    );
                 }
             }
             let id = &cfg.bar.adapter;
@@ -1589,7 +1584,11 @@ fn islands(l: &mut List) {
             if !finding {
                 island_placement_row(l, Island::Gpu);
                 if !cfg.bar.edge.upright() {
-                    l.pick(tr("Meters"), tr("Memory, processor and the like"), picks!(cfg.bar.meters, bar.meters; tr("Full") => Meters::Full, tr("Compact") => Meters::Compact, tr("Only the number") => Meters::Number));
+                    l.pick(
+                        tr("Meters"),
+                        tr("Memory, processor and the like"),
+                        picks!(cfg.bar.meters, bar.meters; tr("Full") => Meters::Full, tr("Compact") => Meters::Compact, tr("Only the number") => Meters::Number),
+                    );
                 }
             }
             let (cards, card) = (st.cards(), cfg.bar.card.as_str());
@@ -1637,7 +1636,11 @@ fn islands(l: &mut List) {
         l.card_group(island_name(selected), |l| {
             island_placement_row(l, selected);
             if !cfg.bar.edge.upright() {
-                l.pick(tr("Meters"), tr("Memory, processor and the like"), picks!(cfg.bar.meters, bar.meters; tr("Full") => Meters::Full, tr("Compact") => Meters::Compact, tr("Only the number") => Meters::Number));
+                l.pick(
+                    tr("Meters"),
+                    tr("Memory, processor and the like"),
+                    picks!(cfg.bar.meters, bar.meters; tr("Full") => Meters::Full, tr("Compact") => Meters::Compact, tr("Only the number") => Meters::Number),
+                );
             }
         });
     }
@@ -2195,11 +2198,7 @@ fn ai(l: &mut List) {
         };
         l.drill(Some(g::GLOBE), tr("Where the numbers come from"), "Claude · Codex · Orca", &src_sum, None, Page::AiSources);
 
-        let bar_sum = if cfg.bar.zone(Island::Ai).is_some() {
-            details().iter().find(|d| d.0 == cfg.ai.detail).map_or(tr("On"), |d| d.1)
-        } else {
-            tr("Off")
-        };
+        let bar_sum = if cfg.bar.zone(Island::Ai).is_some() { details().iter().find(|d| d.0 == cfg.ai.detail).map_or(tr("On"), |d| d.1) } else { tr("Off") };
         l.drill(Some(g::BAR), tr("On the bar"), tr("Show this island"), bar_sum, None, Page::AiBar);
     });
 }
@@ -2631,10 +2630,7 @@ mod tests {
         let easel = crate::ui::tests::Easel::new();
         let st = crate::ui::tests::state();
         let out = easel.draw(&st, crate::ui::tests::screen(1080.0), (W, H), |ui| draw(ui, Page::Shadows));
-        assert!(
-            out.spots.iter().any(|s| s.r.y < 70.0 && matches!(s.act, Act::Open(What::Settings(Page::Look)))),
-            "expected back/parent breadcrumb spot to Page::Look in header"
-        );
+        assert!(out.spots.iter().any(|s| s.r.y < 70.0 && matches!(s.act, Act::Open(What::Settings(Page::Look)))), "expected back/parent breadcrumb spot to Page::Look in header");
     }
 
     #[test]
@@ -2708,10 +2704,7 @@ mod tests {
             let head = easel.draw(&st, crate::ui::tests::screen(1080.0), (W, H), |ui| draw(ui, Page::General));
             assert!(head.body.unwrap().1 > 80.0, "search '{query}' found nothing");
             let out = easel.draw(&st, crate::ui::tests::screen(1080.0), (636.0, 2400.0), |ui| body(ui, Page::General));
-            assert!(
-                out.spots.iter().any(|s| matches!(s.act, Act::Open(What::Settings(p)) if p == expected)),
-                "search '{query}' should link directly to {expected:?}"
-            );
+            assert!(out.spots.iter().any(|s| matches!(s.act, Act::Open(What::Settings(p)) if p == expected)), "search '{query}' should link directly to {expected:?}");
         }
     }
 
@@ -2730,10 +2723,7 @@ mod tests {
     fn single_screen_mode_renders_bar_and_islands_cleanly() {
         let easel = crate::ui::tests::Easel::new();
         let mut st = crate::ui::tests::state();
-        st.displays = vec![
-            Display { monitor: 1, key: "m1".into(), name: "Main".into() },
-            Display { monitor: 2, key: "m2".into(), name: "Side".into() },
-        ];
+        st.displays = vec![Display { monitor: 1, key: "m1".into(), name: "Main".into() }, Display { monitor: 2, key: "m2".into(), name: "Side".into() }];
         st.only = Some("m2".into());
         let bar_head = easel.draw(&st, crate::ui::tests::screen(1080.0), (W, H), |ui| draw(ui, Page::Bar));
         assert!(bar_head.body.unwrap().1 > 100.0);

@@ -61,7 +61,8 @@ pub struct Cargo {
 
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
-    panel_owner(w).filter(|_| !floats(st, w))
+    let o = panel_owner(w).filter(|_| !floats(st, w))?;
+    Some(if o == Island::Activity && st.activity() != Some(Pill::Media) { Island::Pill } else { o })
 }
 /// Whether a panel that could grow out of an island opens beside the bar instead. Start can do so on its own.
 pub fn floats(st: &State, w: &What) -> bool {
@@ -71,7 +72,8 @@ pub fn floats(st: &State, w: &What) -> bool {
 /// The island that normally expands, even when the panel is set to float.
 pub fn panel_owner(w: &What) -> Option<Island> {
     match w {
-        What::Home | What::Player | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
+        What::Player => Some(Island::Activity),
+        What::Home | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
         What::Quick(_) => Some(Island::Status),
         _ => layout::widget_owner(w),
     }
@@ -82,10 +84,17 @@ pub fn arrange(st: &State, sh: &Shared, ctx: &mut Ctx, open: Option<&Panel>, gro
         st.no_place.set(None);
     }
     let places = layout::islands(st, sh, ctx, grown);
-    let pill = places.iter().find(|p| p.0 == Island::Pill && st.pill_lies(ctx.monitor)).map(|p| p.1);
-    let Some((p, b)) = open.zip(pill) else { return places };
+    let Some(p) = open else { return places };
+    let lying: Vec<Rect> = places
+        .iter()
+        .filter(|x| x.0 == Island::Pill && st.pill_lies(ctx.monitor) || x.0 == Island::Activity && st.activity_lies(ctx.monitor))
+        .map(|x| x.1)
+        .collect();
+    if lying.is_empty() {
+        return places;
+    }
     let a = place_of(st, sh, *ctx, &Panel { from: layout::anchored(&p.what, p.from, &places), ..p.clone() }, None);
-    if a.x >= b.right() || b.x >= a.right() || a.y >= b.bottom() || b.y >= a.bottom() {
+    if lying.iter().all(|b| a.x >= b.right() || b.x >= a.right() || a.y >= b.bottom() || b.y >= a.bottom()) {
         return places;
     }
     st.no_place.set(Some(ctx.monitor));
@@ -657,7 +666,7 @@ impl Overlay {
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
         let card = self.card(st).map(|c| Panel { what: What::Note, monitor: self.m.id, from: layout::corner(st, self.ctx, c, views::size(st, &sh, self.ctx, &What::Note)) });
         // On a screen where its island is left out, a panel floats.
-        let owner = |w: &What| grows_from(st, w).filter(|o| st.islands_on(self.m.id).any(|i| i == *o));
+        let owner = |w: &What| grows_from(st, w).filter(|o| st.islands_on(self.m.id).any(|i| i == *o) || (*o == Island::Activity && st.activity().is_some()));
         let mut grown = panel.as_ref().and_then(|p| Some((owner(&p.what)?, views::size(st, &sh, self.ctx, &p.what))));
         let edge = self.edge;
         let locked = st.cfg.bar.lock_apps && !edge.upright() && self.side != Side::Compact;
@@ -1175,21 +1184,7 @@ impl Overlay {
     /// too: the edge is easy to hit, and the pointer is there when it has called the bar. The first and the last one
     /// have all of their corner.
     fn to_the_edge(&self, st: &State, i: Island, r: Rect) -> Rect {
-        let (screen, margin) = ((self.ctx.w, self.ctx.h), st.cfg.bar.distance + 1.0);
-        let (s, whole) = (self.seat(r), self.edge.turn(screen).0);
-        let (mut from, mut to, mut deep) = (s.at, s.end(), s.off + s.deep / 2.0);
-        if i == Island::Pill && self.edge.upright() {
-            // All of its place in the column, or the pill would lie down and get up again under a pointer that is still.
-            let half = views::bar::pill_slot(st, &self.gfx.shared) / 2.0;
-            (from, to, deep) = (from.min(s.middle() - half), to.max(s.middle() + half), s.off.min(st.cfg.bar.distance) + views::bar::PILL_H);
-        }
-        if from < margin {
-            from = 0.0;
-        }
-        if to > whole - margin {
-            to = whole;
-        }
-        self.edge.place(screen, Seat { at: from, len: to - from, off: 0.0, deep })
+        edge_hit_rect(self.edge, (self.ctx.w, self.ctx.h), st, &self.gfx.shared, i, r)
     }
 
     /// The places whose list changed under its chrome since anyone asked.
@@ -1697,6 +1692,26 @@ fn pixels(r: Rect, scale: f32, (x, y): (i32, i32)) -> Option<[i16; 4]> {
     Some([at(x, r.x)?, at(y, r.y)?, at(x, r.right())?, at(y, r.bottom())?])
 }
 
+/// Computes the edge-extended hit rect for a bar island; preserves upright slot height for Pill and Activity
+/// so hovering a lying upright pill never shrinks its hit target under a stationary pointer.
+fn edge_hit_rect(edge: Edge, screen: (f32, f32), st: &State, sh: &Shared, i: Island, r: Rect) -> Rect {
+    let margin = st.cfg.bar.distance + 1.0;
+    let (s, whole) = (edge.seat(screen, r), edge.turn(screen).0);
+    let (mut from, mut to, mut deep) = (s.at, s.end(), s.off + s.deep / 2.0);
+    if matches!(i, Island::Pill | Island::Activity) && edge.upright() {
+        let slot = if i == Island::Pill { views::bar::pill_slot(st, sh) } else { views::bar::activity_slot(st, sh) };
+        let half = slot / 2.0;
+        (from, to, deep) = (from.min(s.middle() - half), to.max(s.middle() + half), s.off.min(st.cfg.bar.distance) + views::bar::PILL_H);
+    }
+    if from < margin {
+        from = 0.0;
+    }
+    if to > whole - margin {
+        to = whole;
+    }
+    edge.place(screen, Seat { at: from, len: to - from, off: 0.0, deep })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1830,5 +1845,28 @@ mod tests {
         assert_eq!(Side::of(Scene { news: true, middle: true, ..away }), Side::Pill);
         assert_eq!(Side::of(Scene { middle: true, ..away }), Side::Panel);
         assert!(Side::Pill.shows(Island::Pill) && !Side::Pill.shows(Island::Apps));
+    }
+    #[test]
+    fn player_panel_grows_from_activity_island_when_media_is_active() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.track = Some(crate::state::tests::track("music", true));
+        assert_eq!(grows_from(&st, &What::Player), Some(Island::Activity));
+        assert_eq!(grows_from(&st, &What::Home), Some(Island::Pill));
+        st.track = None;
+        assert_eq!(grows_from(&st, &What::Player), Some(Island::Pill));
+    }
+    #[test]
+    fn upright_activity_edge_span_keeps_vertical_slot_height_while_lying() {
+        let sh = Gfx::fonts().unwrap();
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.cfg.bar.edge = Edge::Left;
+        st.track = Some(crate::state::tests::track("music", true));
+        let slot = views::bar::activity_slot(&st, &sh);
+        assert!(slot > views::bar::PILL_H, "media activity slot ({slot}) must exceed PILL_H to test hover stability");
+        let lying = rect(8.0, 400.0, 220.0, views::bar::PILL_H);
+        let span = edge_hit_rect(Edge::Left, (1920.0, 1080.0), &st, &sh, Island::Activity, lying);
+        assert!(span.h >= slot - 0.5, "upright Activity hit span height {} shrank below slot {}", span.h, slot);
     }
 }

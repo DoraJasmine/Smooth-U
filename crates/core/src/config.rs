@@ -231,6 +231,8 @@ pub enum Island {
     #[serde(rename = "desktop", alias = "show-desktop")]
     ShowDesktop,
     Charge,
+    /// Runtime-only companion island for persistent pill activities; never persisted in config.
+    Activity,
 }
 
 impl Island {
@@ -679,7 +681,7 @@ impl Bar {
     /// Show an island in that row, or take it off the bar. A new one joins on the side of the middle, so that
     /// whatever is in the corner stays there. Only the button for the desktop belongs into the corner itself.
     pub fn put(&mut self, i: Island, to: Option<Zone>) {
-        if self.zone(i) == to {
+        if i == Island::Activity || self.zone(i) == to {
             return;
         }
         for z in Self::ZONES {
@@ -691,6 +693,9 @@ impl Bar {
     }
     /// Move an island into a row, behind another one there, or to its beginning.
     pub fn move_to(&mut self, i: Island, to: Zone, after: Option<Island>) {
+        if i == Island::Activity {
+            return;
+        }
         for z in Self::ZONES {
             self.row_mut(z).retain(|x| *x != i);
         }
@@ -778,8 +783,9 @@ impl Bar {
         let mut seen = std::collections::HashSet::new();
         // Who puts an island at one end by hand need not take it out of the middle.
         for z in [Zone::Left, Zone::Right, Zone::Middle] {
-            self.row_mut(z).retain(|i| seen.insert(*i));
+            self.row_mut(z).retain(|i| *i != Island::Activity && seen.insert(*i));
         }
+        self.positions.remove(&Island::Activity);
         for (must, at) in [(Island::Pill, self.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !seen.contains(&must) {
                 self.order.insert(at.min(self.order.len()), must);
@@ -787,7 +793,7 @@ impl Bar {
         }
         for s in self.screens.values_mut() {
             // The pill is what comes out when the rest of the bar is hidden.
-            s.without.retain(|i| *i != Island::Pill);
+            s.without.retain(|i| *i != Island::Pill && *i != Island::Activity);
         }
         self.screens.retain(|_, s| *s != OnScreen::default());
         let (pins, hidden, start) = (&self.pins, &self.hidden_apps, &self.start_pins);
@@ -2277,5 +2283,26 @@ seconds = 0
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn activity_island_is_runtime_only_and_stripped_on_repair() {
+        assert!(!Island::ALL.contains(&Island::Activity));
+        assert!(!Island::Activity.fixed());
+        assert!(!Island::Activity.meter());
+        let mut bar = Bar::default();
+        bar.left.push(Island::Activity);
+        bar.order.push(Island::Activity);
+        bar.right.push(Island::Activity);
+        bar.positions.insert(Island::Activity, 40);
+        bar.screens.insert("s".into(), OnScreen { off: false, hide: None, without: vec![Island::Activity, Island::Cpu] });
+        bar.repair();
+        assert!(!bar.left.contains(&Island::Activity));
+        assert!(!bar.order.contains(&Island::Activity));
+        assert!(!bar.right.contains(&Island::Activity));
+        assert!(!bar.positions.contains_key(&Island::Activity));
+        assert_eq!(bar.screens["s"].without, vec![Island::Cpu]);
+        bar.put(Island::Activity, Some(Zone::Left));
+        bar.move_to(Island::Activity, Zone::Middle, None);
+        assert_eq!(bar.zone(Island::Activity), None);
     }
 }
