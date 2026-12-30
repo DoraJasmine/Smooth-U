@@ -1166,20 +1166,34 @@ impl App {
         let start = edge.turn((s.rect.x, s.rect.y)).0;
         // In the order of the icons, which can be from right to left.
         let way = if crate::layout::mirrored(&self.st) { -1.0 } else { 1.0 };
-        let all: Vec<_> = s.page.out.spots.iter().filter_map(|p| Some((p, p.drag.as_ref()?, p.act.app()?))).collect();
+        let all: Vec<_> = s
+            .page
+            .out
+            .spots
+            .iter()
+            .filter_map(|p| {
+                let id = if matches!(&p.act, Act::Toggle(What::Start)) { crate::views::bar::START } else { p.act.app()?.as_str() };
+                Some((p, p.drag.as_ref()?, id))
+            })
+            .collect();
         let Some(from) = all.iter().position(|c| *c.1 == key) else { return };
         let centres: Vec<(String, f32)> = all.iter().map(|(p, _, id)| (id.to_string(), way * (edge.turn(p.r.center_point()).0 + start))).collect();
-        // Not over the Start button or another island.
+        // Stay within the draggable icons, not another island.
         let at = way * (way * x).clamp(centres[0].1, centres[centres.len() - 1].1) - start;
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.carry(edge, &key, at, scale));
         // The others make room.
         let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, way * x);
-        // The windows of an app stay together.
+        // Start and the apps share one visual order, while only app ids belong to the window list.
         if centres[to].0 != centres[from].0 {
-            let place = |st: &State, k: &str| st.order.iter().position(|o| o == k);
-            if let (Some(a), Some(b)) = (place(&self.st, &centres[from].0), place(&self.st, &centres[to].0)) {
-                move_item(&mut self.st.order, a, b);
+            let visual = centres.iter().map(|c| c.0.clone()).collect();
+            let mut start_position = self.st.cfg.bar.start_position;
+            let is_app = key != crate::views::bar::START;
+            reorder_apps(&mut self.st.order, &mut start_position, visual, from, to, &key);
+            if is_app {
                 self.windows();
+            }
+            if start_position != self.st.cfg.bar.start_position {
+                self.set(|c| c.bar.start_position = start_position);
             }
         }
     }
@@ -2506,6 +2520,21 @@ fn beside(open: Option<&What>, hit: Option<(Slot, Option<Place>)>) -> bool {
     open == Some(&What::Switcher) && !matches!(hit, Some((Slot::Sheet, _)))
 }
 
+fn reorder_apps(order: &mut Vec<String>, start_position: &mut usize, mut visual: Vec<String>, from: usize, to: usize, key: &str) {
+    const START: &str = crate::views::bar::START;
+    if key != START && !order.iter().any(|id| id == key) {
+        return;
+    }
+    move_item(&mut visual, from, to);
+    if let Some(at) = visual.iter().position(|id| id == START) {
+        *start_position = at;
+    }
+    if key != START {
+        let after = visual[..to].iter().rev().find(|id| *id != START).cloned();
+        smooth_core::tasks::put(order, &[key.into()], after.as_deref());
+    }
+}
+
 /// The window a button is about.
 fn window_of(act: &Act) -> Option<isize> {
     match act {
@@ -2561,6 +2590,32 @@ const TRAY_LATE_MS: u64 = 500;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn start_and_apps_can_cross_when_dragged() {
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let start = crate::views::bar::START;
+
+        let mut order = ids(&["a", "b", "c"]);
+        let mut at = 0;
+        reorder_apps(&mut order, &mut at, ids(&[start, "a", "b", "c"]), 0, 2, start);
+        assert_eq!((at, order), (2, ids(&["a", "b", "c"])));
+
+        let mut order = ids(&["a", "b", "c"]);
+        let mut at = 0;
+        reorder_apps(&mut order, &mut at, ids(&[start, "a", "b", "c"]), 3, 0, "c");
+        assert_eq!((at, order), (1, ids(&["c", "a", "b"])));
+
+        let mut order = ids(&["a", "b", "c"]);
+        let mut at = 1;
+        reorder_apps(&mut order, &mut at, ids(&["a", start, "b", "c"]), 0, 2, "a");
+        assert_eq!((at, order), (0, ids(&["b", "a", "c"])));
+
+        let mut order = ids(&["a", "b", "c"]);
+        let mut at = 1;
+        reorder_apps(&mut order, &mut at, ids(&["a", start, "b", "c"]), 0, 2, "a#10");
+        assert_eq!((at, order), (1, ids(&["a", "b", "c"])));
+    }
 
     #[test]
     fn a_whole_window_shows_after_a_rest_and_changes_at_once() {

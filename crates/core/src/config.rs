@@ -577,6 +577,8 @@ pub struct Bar {
     pub profiles: BTreeMap<String, Profile>,
     /// Start follows the bar until its first edit.
     pub start_button: StartButton,
+    /// The app button slot before which Start is drawn, or after all of them.
+    pub start_position: usize,
     pub start_pins: Option<crate::start::StartPins>,
     /// Persistent notification icon identities, in the order they were pinned: `guid:…`, or what `tray_key` says.
     pub tray_pins: Vec<String>,
@@ -1330,6 +1332,7 @@ impl Default for Bar {
             always_show: vec![],
             icons: BTreeMap::new(),
             start_button: StartButton::Smooth,
+            start_position: 0,
             profiles: BTreeMap::new(),
             start_pins: None,
             lock_apps: false,

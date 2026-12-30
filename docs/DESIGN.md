@@ -526,7 +526,7 @@ new notification explains.
 ## Calendars
 
 A `Date` is always a Gregorian one, in the files, in what is typed and in every sum. Another calendar is only a way to show it, chosen under
-*Settings → General*: a second one for the small days below those of the month, or one by which months are laid out and days are named. Nothing of
+*Settings → Home panel*: a second one for the small days below those of the month, or one by which months are laid out and days are named. Nothing of
 this comes from tables of our own. Windows has it all in its ICU (`platform/calendars.rs`), which is loaded when such a calendar is first needed and
 writes a day once: number, month, year, and the way a language puts them together. Where a month begins and ends follows from the numbers of its days
 (`calendars::month`), so every calendar of months can be laid out by the same few lines. The lunar ones of East Asia are written as at home, also in

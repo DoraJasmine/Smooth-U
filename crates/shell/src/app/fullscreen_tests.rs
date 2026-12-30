@@ -328,6 +328,25 @@ fn interaction_regression() -> Result<()> {
     }
     let mut app = App::new(Run { logon: true, hands_off: true, screens: 1 })?;
 
+    app.st.tasks = ["a", "b", "c"].map(|id| smooth_core::tasks::Task { id: id.into(), pinned: true, ..Default::default() }).into();
+    app.st.order = ["a", "b", "c"].map(Into::into).into();
+    app.dirty = topic::ALL;
+    app.settle();
+    let slot = Slot::Bar(Island::Apps);
+    let screen = &app.screens[0];
+    let h = screen.input;
+    let at = |key: &str| {
+        let place = screen.surface(slot)?.page.order().into_iter().find(|p| screen.spot(slot, *p).is_some_and(|(s, _)| s.drag.as_deref() == Some(key)))?;
+        let (_, r) = screen.spot(slot, place)?;
+        Some((screen.m.x + (r.cx() * screen.scale).round() as i32, screen.m.y + (r.cy() * screen.scale).round() as i32))
+    };
+    let from = at(crate::views::bar::START).expect("Start is draggable");
+    let to = at("c").expect("target app is visible");
+    app.event(Ev::Press(h, win::Button::Left, from.0, from.1));
+    app.event(Ev::Move(h, to.0, to.1));
+    app.event(Ev::Release(h, win::Button::Left, to.0, to.1));
+    assert_eq!(app.st.cfg.bar.start_position, 2);
+
     // A player without its own thumbnail must keep a resolved local cover across progress ticks.
     let mut track = crate::state::tests::track("cloudmusic.exe", true);
     app.track(Some(track.clone()));

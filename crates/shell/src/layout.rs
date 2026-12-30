@@ -155,6 +155,8 @@ pub struct AppsAnchor {
     tasks: usize,
     slots: usize,
     order: Vec<Island>,
+    left: Vec<Island>,
+    right: Vec<Island>,
     position: u8,
     positions: std::collections::BTreeMap<Island, u8>,
     home: Vec<(Island, Rect)>,
@@ -164,8 +166,18 @@ impl AppsAnchor {
         let tasks = st.tasks_on(ctx.monitor).len();
         let bar = &st.cfg.bar;
         let position = bar.position(Island::Apps);
-        if saved.as_ref().is_none_or(|a| a.width != ctx.w || a.tasks != tasks || a.position != position || a.order != bar.order) {
-            *saved = Some(Self { width: ctx.w, tasks, slots: ctx.apps, position, positions: bar.positions.clone(), order: bar.order.clone(), home: row.clone() });
+        if saved.as_ref().is_none_or(|a| a.width != ctx.w || a.tasks != tasks || a.position != position || a.order != bar.order || a.left != bar.left || a.right != bar.right) {
+            *saved = Some(Self {
+                width: ctx.w,
+                tasks,
+                slots: ctx.apps,
+                position,
+                positions: bar.positions.clone(),
+                order: bar.order.clone(),
+                left: bar.left.clone(),
+                right: bar.right.clone(),
+                home: row.clone(),
+            });
         }
         let a = saved.as_mut().unwrap();
         // Manual sliders still reposition the neighbours while the dock stays locked.
@@ -179,6 +191,7 @@ impl AppsAnchor {
             }
             a.positions.clone_from(&bar.positions);
         }
+        let fallback = row.clone();
         ctx.apps = a.slots;
         let Some(at) = row.iter().position(|p| p.0 == Island::Apps) else { return };
         let home = |i| a.home.iter().find(|p| p.0 == i).map(|p| p.1);
@@ -211,22 +224,13 @@ impl AppsAnchor {
             Self::place(saved, st, ctx, row, grown);
             return;
         }
-        // Keep mandatory controls reachable on a narrow monitor when a long
-        // notification no longer fits between the dock and the screen edge.
-        let mut line = bar::H;
-        row.retain_mut(|(kind, r)| {
-            if r.x >= MARGIN && r.right() <= ctx.w - MARGIN {
-                return true;
-            }
-            if !kind.fixed() || grown.is_some() {
-                return false;
-            }
-            line += GAP;
-            r.y = if bottom { ctx.h - bar.distance - line - r.h } else { bar.distance + line };
-            r.x = r.x.clamp(MARGIN, (ctx.w - MARGIN - r.w).max(MARGIN));
-            line += r.h;
-            true
-        });
+        let fits = |r: &Rect| r.x >= MARGIN && r.right() <= ctx.w - MARGIN;
+        if grown.is_none() && row.iter().any(|(kind, r)| kind.fixed() && !fits(r)) {
+            *row = fallback;
+            a.home.clone_from(row);
+            return;
+        }
+        row.retain(|(_, r)| fits(r));
     }
 }
 
@@ -249,6 +253,25 @@ fn locked_apps_keep_their_bounds() {
         assert_eq!(row[2].1.x, 908.);
         assert_eq!(grown.is_some(), w < 600.);
     }
+}
+
+#[test]
+fn locked_bar_never_wraps_when_a_neighbor_grows() {
+    let mut st = State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+    st.cfg.bar.lock_apps = true;
+    st.cfg.bar.order = vec![Island::Apps];
+    st.cfg.bar.left = vec![Island::Pill];
+    st.cfg.bar.right = vec![Island::Status, Island::Tray];
+    let mut ctx = Ctx { w: 1500., h: 900., apps: 4, monitor: 1 };
+    let base =
+        vec![(Island::Pill, rect(100., 849., 160., 40.)), (Island::Apps, rect(600., 849., 300., 40.)), (Island::Status, rect(908., 849., 180., 40.)), (Island::Tray, rect(1096., 849., 100., 40.))];
+    let mut saved = None;
+    AppsAnchor::place(&mut saved, &st, &mut ctx, &mut base.clone(), &mut None);
+    let mut widened =
+        vec![(Island::Pill, rect(100., 849., 160., 40.)), (Island::Apps, rect(400., 849., 300., 40.)), (Island::Status, rect(708., 849., 650., 40.)), (Island::Tray, rect(1366., 849., 100., 40.))];
+    AppsAnchor::place(&mut saved, &st, &mut ctx, &mut widened, &mut None);
+    assert!(widened.iter().all(|(_, r)| r.y == 849. && r.x >= MARGIN && r.right() <= ctx.w - MARGIN), "{widened:?}");
+    assert!(widened.windows(2).all(|w| w[0].1.right() + GAP <= w[1].1.x), "{widened:?}");
 }
 
 /// How far from the edge a floating panel starts. Keeps the whole row clear, even when a notification makes the pill taller.

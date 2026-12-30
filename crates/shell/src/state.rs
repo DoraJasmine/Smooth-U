@@ -98,6 +98,8 @@ pub enum Menu {
     Fonts,
     /// The screens to change the settings for.
     Screens,
+    /// The component whose detailed settings are being edited.
+    ConfigureIsland,
     /// The ways to show the date.
     Date,
     /// The layouts of the keyboard to choose from.
@@ -167,6 +169,25 @@ impl Page {
         Page::Privacy,
         Page::About,
     ];
+    pub const NAV: [Page; 10] = [Page::General, Page::Look, Page::Bar, Page::Apps, Page::Home, Page::Alerts, Page::Keys, Page::Ai, Page::Privacy, Page::About];
+    pub fn root(self) -> Page {
+        match self {
+            Page::Islands => Page::Bar,
+            Page::Scroll => Page::Apps,
+            Page::Quick | Page::Search => Page::Home,
+            Page::Feeds => Page::Ai,
+            p => p,
+        }
+    }
+    pub fn tabs(self) -> Option<&'static [Page]> {
+        match self.root() {
+            Page::Bar => Some(&[Page::Bar, Page::Islands]),
+            Page::Apps => Some(&[Page::Apps, Page::Scroll]),
+            Page::Home => Some(&[Page::Home, Page::Quick, Page::Search]),
+            Page::Ai => Some(&[Page::Ai, Page::Feeds]),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -267,6 +288,7 @@ pub enum Act {
     Program(Option<String>),
     Fold(usize),
     SelectIsland(Island),
+    ConfigureIsland(Island),
     MoveIsland(isize),
     None,
     Open(What),

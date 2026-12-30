@@ -293,7 +293,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Act::Fold(n) => self.set(|c| c.bar.collapsed[n] ^= true),
-            Act::SelectIsland(i) => self.select_island(i),
+            Act::SelectIsland(i) | Act::ConfigureIsland(i) => self.select_island(i),
             Act::MoveIsland(step) => self.move_selected(step),
             Act::RefreshTray => {
                 if !self.run.hands_off && self.st.cfg.general.replace_taskbar {

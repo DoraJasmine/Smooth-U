@@ -1075,30 +1075,41 @@ pub fn titles(st: &State, ctx: Ctx) -> (f32, f32) {
     }
 }
 
+fn start_button(f: &mut Flow, st: &State, edge: Edge, icon: f32) {
+    let start = st.cfg.bar.start_button;
+    f.add(SLOT, |ui, r| {
+        let a = cell(r, edge, 36.0, 32.0);
+        let draw = match start {
+            StartButton::Squares => Drawn::Squares,
+            StartButton::Picture => st.cfg.bar.icons.get(START).and_then(|p| st.icon(p)).map_or(Drawn::Mark, |b| Drawn::Icon(b, 1.0)),
+            _ => Drawn::Mark,
+        };
+        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw, badge: None, magnify: true });
+        let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
+        s.alt = Act::Open(What::Menu(Menu::System));
+        s.drag = Some(START.into());
+        s.pic = s.drag.clone();
+    });
+}
+
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let (c, edge) = (f.c, edge(st));
     let icon = st.cfg.bar.icon_size;
     let title = titles(st, ctx).0;
     f.gap(5.0);
     let tasks = st.tasks_on(ctx.monitor);
-    // Without the button there has to be another way to Start, and something else on the island.
-    let start = st.cfg.bar.start_button;
-    if start != StartButton::Hidden || !st.cfg.general.win_key || tasks.is_empty() {
-        f.add(SLOT, |ui, r| {
-            let a = cell(r, edge, 36.0, 32.0);
-            let draw = match start {
-                StartButton::Squares => Drawn::Squares,
-                StartButton::Picture => st.cfg.bar.icons.get(START).and_then(|p| st.icon(p)).map_or(Drawn::Mark, |b| Drawn::Icon(b, 1.0)),
-                _ => Drawn::Mark,
-            };
-            ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw, badge: None, magnify: true });
-            let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
-            s.alt = Act::Open(What::Menu(Menu::System));
-            s.pic = Some(START.into());
-        });
-    }
     let n = tasks.len().min(ctx.apps);
-    for (i, t) in tasks[..n].iter().enumerate() {
+    // Without the button there has to be another way to Start, and something else on the island.
+    let show_start = st.cfg.bar.start_button != StartButton::Hidden || !st.cfg.general.win_key || tasks.is_empty();
+    let start_at = st.cfg.bar.start_position.min(n);
+    for i in 0..=n {
+        if show_start && i == start_at {
+            start_button(f, st, edge, icon);
+        }
+        if i == n {
+            break;
+        }
+        let t = &tasks[i];
         let title = if t.windows.is_empty() { 0.0 } else { title };
         f.add(SLOT + title, |ui, all| {
             let r = rect(all.x, all.y, all.w - title, all.h);
@@ -1853,6 +1864,20 @@ mod tests {
         assert_eq!(says(false), ["0 KB/s", "88 KB/s", "1.3 MB/s", "14.9 MB/s", "298 MB/s"]);
         assert_eq!(says(true), ["0 Kbps", "720 Kbps", "11.2 Mbps", "125 Mbps", "2.5 Gbps"]);
         assert_eq!([false, true].map(|bits| super::wide_speed(&Bar { bits, ..Default::default() })), ["88.8 MB/s", "88.8 Mbps"]);
+    }
+
+    #[test]
+    fn start_can_stand_between_app_icons() {
+        use super::*;
+        let easel = crate::ui::tests::Easel::new();
+        let mut st = State::new(Default::default(), plain());
+        st.tasks = ["a", "b", "c"].iter().map(|id| smooth_core::tasks::Task { id: id.to_string(), pinned: true, ..Default::default() }).collect();
+        st.cfg.bar.start_position = 2;
+        let ctx = Ctx { apps: 3, monitor: 0, w: 400.0, h: 40.0 };
+        let out = easel.draw(&st, ctx, (400.0, 40.0), |ui| crate::views::draw(ui, &What::Island(Island::Apps)));
+        let keys: Vec<_> = out.sprites.iter().map(|s| s.key.as_str()).collect();
+        assert_eq!(keys, ["a", "b", START, "c"]);
+        assert!(out.spots.iter().any(|s| s.drag.as_deref() == Some(START)));
     }
 
     #[test]

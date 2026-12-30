@@ -41,6 +41,13 @@ fn page(p: Page) -> (char, &'static str) {
     }
 }
 
+fn section(p: Page) -> (char, &'static str) {
+    match p {
+        Page::Ai => (g::GLOBE, tr("Services")),
+        p => page(p),
+    }
+}
+
 pub fn draw(ui: &mut Ui, p: Page) {
     let c = ui.c;
     let mut a = ui.p.area();
@@ -53,12 +60,12 @@ pub fn draw(ui: &mut Ui, p: Page) {
     nav.cut_top(4.0);
     ui.field(nav.cut_top(34.0), Field::Find, tr("Find a setting"), Some(g::SEARCH), 13.0);
     nav.cut_top(8.0);
-    let step = (nav.h / Page::ALL.len() as f32).min(38.0);
+    let step = (nav.h / Page::NAV.len() as f32).min(38.0);
     let finding = finding(ui.st);
-    for x in Page::ALL {
+    for x in Page::NAV {
         let r = nav.cut_top(step).inset(0.0, 1.0);
-        let on = x == p && !finding;
-        let (gl, name) = page(x);
+        let on = x == p.root() && !finding;
+        let (gl, name) = section(x);
         if on {
             ui.out.ring = Some((r, 12.0));
         }
@@ -75,8 +82,29 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
-    ui.text(if finding { tr("Find a setting") } else { page(p).1 }, head, 20.0, 600, c.text);
-    a.cut_top(8.0);
+    ui.text(if finding { tr("Find a setting") } else { section(p.root()).1 }, head, 20.0, 600, c.text);
+    if !finding {
+        if let Some(tabs) = p.tabs() {
+            let mut row = a.cut_top(32.0);
+            for x in tabs {
+                let name = if *x == Page::Bar { tr("Layout") } else { page(*x).1 };
+                let w = ui.p.measure(name, 13.0, if *x == p { 600 } else { 400 }) + 28.0;
+                let r = row.cut_left(w);
+                row.cut_left(8.0);
+                let on = *x == p;
+                if on {
+                    ui.chosen(r, 10.0, 0.14);
+                }
+                ui.spot(r, name, 10.0, Act::Open(What::Settings(*x))).role = Role::Radio(on);
+                ui.center(name, r, 13.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
+            }
+            a.cut_top(12.0);
+        } else {
+            a.cut_top(8.0);
+        }
+    } else {
+        a.cut_top(8.0);
+    }
     // Measure the page by laying it out without painting.
     let h = 1e5 - fill(ui, rect(0.0, 0.0, a.w, 1e5), true, p);
     if finding && h == 0.0 {
@@ -457,19 +485,7 @@ pub fn island_name(i: Island) -> &'static str {
 /// The keys whose settings are on a page.
 fn keys_of(p: Page) -> &'static [&'static str] {
     match p {
-        Page::General => &[
-            "general.language",
-            "general.size",
-            "general.clock",
-            "general.week",
-            "general.calendar",
-            "general.second_calendar",
-            "general.replace_taskbar",
-            "games.step_aside",
-            "tools.task_manager",
-            "tools.file_manager",
-            "tools.settings",
-        ],
+        Page::General => &["general.language", "general.size", "general.replace_taskbar", "games.step_aside", "tools.task_manager", "tools.file_manager", "tools.settings"],
         Page::Look => &[
             "look.theme",
             "bar.shadow",
@@ -497,6 +513,9 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         ],
         Page::Bar => &[
             "bar.edge",
+            "bar.order",
+            "bar.left",
+            "bar.right",
             "bar.positions",
             "bar.tray_preview",
             "bar.hide_delay_ms",
@@ -526,9 +545,6 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.scrolling",
         ],
         Page::Islands => &[
-            "bar.order",
-            "bar.left",
-            "bar.right",
             "bar.meters",
             "bar.disk",
             "bar.drive",
@@ -538,6 +554,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.card",
             "bar.desktops",
             "bar.tray_arrow",
+            "general.clock",
             "status.seconds",
             "status.date",
             "status.two_lines",
@@ -605,6 +622,9 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "home.timers",
             "home.remind_minutes",
             "home.ring",
+            "general.week",
+            "general.calendar",
+            "general.second_calendar",
         ],
         Page::Quick => &["quick.tiles", "quick.percent", "quick.all_screens", "quick.chime", "quick.drives"],
         Page::Search => &[
@@ -621,6 +641,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "search.apps_as",
             "search.folders",
             "bar.start_button",
+            "bar.start_position",
         ],
         Page::Alerts => &[
             "alerts.do_not_disturb",
@@ -696,14 +717,6 @@ fn general(l: &mut List) {
     l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
     let size = st.size.unwrap_or(cfg.general.size);
     l.amount(tr("Size"), &format!("{size}%"), (size - General::SIZE_MIN) / (General::SIZE_MAX - General::SIZE_MIN), Slide::Size);
-    l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
-    let [monday, saturday, sunday] = [0, 5, 6].map(|w| capital(weekday_alone(w)));
-    l.pick(tr("First day of the week"), "", picks!(cfg.general.week, general.week; tr("Automatic") => Week::Auto, &monday => Week::Monday, &saturday => Week::Saturday, &sunday => Week::Sunday));
-    let widest = Calendar::ALL.iter().map(|of| l.ui.p.measure(calendar_name(*of), 13.0, 600)).fold(0.0, f32::max);
-    l.select(tr("Calendar"), "", calendar_name(cfg.general.calendar), widest, Menu::Calendar);
-    // The one in use already is no second one.
-    let second = Some(cfg.general.second_calendar).filter(|of| *of != cfg.general.calendar).unwrap_or(Calendar::Off);
-    l.select(tr("Second calendar"), tr("Such as lunar days, below those of the month"), calendar_name(second), widest, Menu::SecondCalendar);
     l.section("Windows");
     if !st.installed {
         l.button(tr("Install Smooth U"), tr("Copies it to your programs and adds it to Start and to Installed apps"), tr("Install"), Act::Install);
@@ -880,6 +893,7 @@ fn bar(l: &mut List) {
     if !cfg.bar.edge.upright() {
         l.toggle(tr("Lock apps position"), "", cfg.bar.lock_apps, |c| c.bar.lock_apps ^= true);
     }
+    placements(l);
     l.button(tr("Tray icons"), "", tr("Refresh"), Act::RefreshTray);
     l.toggle(tr("Native tray previews on hover"), "", cfg.bar.tray_preview, |c| c.bar.tray_preview ^= true);
     hiding(l, cfg.bar.hide, |h| Rc::new(move |c: &mut Config| c.bar.hide = h));
@@ -935,6 +949,48 @@ fn bar(l: &mut List) {
     l.pick(tr("Mouse wheel over the bar"), "", picks!(cfg.bar.scrolling, bar.scrolling; tr("Volume") => Scrolling::Volume, tr("Switch desktops") => Scrolling::Desktops));
 }
 
+fn placements(l: &mut List) {
+    let st = l.ui.st;
+    let cfg = &st.cfg;
+    l.section(tr("Islands"));
+    if !cfg.bar.locked {
+        l.note(tr("Drag islands along the bar to arrange them."));
+    }
+    let ends = match cfg.bar.edge.upright() {
+        true => [tr("Top"), tr("Bottom")],
+        false if st.rtl => [tr("Right"), tr("Left")],
+        false => [tr("Left"), tr("Right")],
+    };
+    for i in Island::ALL.iter().copied() {
+        let now = cfg.bar.zone(i);
+        let places = [(tr("Off"), None), (ends[0], Some(Zone::Left)), (tr("Middle"), Some(Zone::Middle)), (ends[1], Some(Zone::Right))];
+        let places = places.iter().filter(|p| p.1.is_some() || !i.fixed() && i != Island::Tray);
+        let places: Vec<_> = places
+            .map(|(name, z)| {
+                (*name, now == *z, {
+                    let z = *z;
+                    Rc::new(move |c: &mut Config| c.bar.put(i, z)) as Change
+                })
+            })
+            .collect();
+        match i {
+            Island::Tray if !cfg.bar.has_tray() => {}
+            _ => {
+                let sub = l.room(i);
+                l.pick(island_name(i), sub, &places)
+            }
+        }
+    }
+}
+
+pub fn configurable(i: Island) -> bool {
+    matches!(i, Island::Status | Island::Pill | Island::Memory | Island::Cpu | Island::Disk | Island::Network | Island::Gpu | Island::Desktops | Island::Tray)
+}
+
+pub fn selected_island(st: &State) -> Island {
+    st.preview.choice().filter(|i| configurable(*i)).unwrap_or(Island::Status)
+}
+
 fn islands(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -958,36 +1014,14 @@ fn islands(l: &mut List) {
         return;
     }
     l.section(tr("On the bar"));
-    if !cfg.bar.locked {
-        l.note(tr("Drag islands along the bar to arrange them."));
-    }
-    let ends = match cfg.bar.edge.upright() {
-        true => [tr("Top"), tr("Bottom")],
-        // Where one reads from right to left, the first group is on the right.
-        false if st.rtl => [tr("Right"), tr("Left")],
-        false => [tr("Left"), tr("Right")],
-    };
+    let selected = selected_island(st);
+    let finding = l.find.is_some();
+    let show = |i| finding || selected == i;
+    let widest = Island::ALL.iter().filter(|i| configurable(**i)).map(|i| l.ui.p.measure(island_name(*i), 13.0, 600)).fold(0.0, f32::max);
+    l.select(tr("Islands"), "", island_name(selected), widest, Menu::ConfigureIsland);
     for i in Island::ALL.iter().copied() {
         let now = cfg.bar.zone(i);
-        let places = [(tr("Off"), None), (ends[0], Some(Zone::Left)), (tr("Middle"), Some(Zone::Middle)), (ends[1], Some(Zone::Right))];
-        // The tray is there as soon as something is pinned to it.
-        let places = places.iter().filter(|p| p.1.is_some() || !i.fixed() && i != Island::Tray);
-        let places: Vec<_> = places
-            .map(|(name, z)| {
-                (*name, now == *z, {
-                    let z = *z;
-                    Rc::new(move |c: &mut Config| c.bar.put(i, z)) as Change
-                })
-            })
-            .collect();
-        match i {
-            Island::Tray if !cfg.bar.has_tray() => {}
-            _ => {
-                let sub = l.room(i);
-                l.pick(island_name(i), sub, &places)
-            }
-        }
-        if i == Island::Disk && now.is_some() {
+        if show(i) && i == Island::Disk && now.is_some() {
             l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             // Known since the island measures them.
             if st.stats.disks.len() > 1 {
@@ -1000,7 +1034,7 @@ fn islands(l: &mut List) {
                 l.select(tr("Drive"), "", &name, widest, Menu::Drive);
             }
         }
-        if i == Island::Network && now.is_some() {
+        if show(i) && i == Island::Network && now.is_some() {
             // Its name is known from the menu, and before that from measuring it.
             let id = &cfg.bar.adapter;
             let name = match st.adapters.iter().find(|a| a.id == *id) {
@@ -1014,7 +1048,7 @@ fn islands(l: &mut List) {
             let bytes = format!("{}{}", tr("MB"), tr("/s"));
             l.pick(tr("Speeds"), "", picks!(cfg.bar.bits, bar.bits; bytes.as_str() => false, tr("Mbps") => true));
         }
-        if i == Island::Gpu && now.is_some() {
+        if show(i) && i == Island::Gpu && now.is_some() {
             let (cards, card) = (st.cards(), cfg.bar.card.as_str());
             if cards.len() > 1 || !card.is_empty() {
                 let name = match card {
@@ -1034,71 +1068,78 @@ fn islands(l: &mut List) {
                 picks!(cfg.bar.gpu, bar.gpu; tr("Load") => GpuShows::Load, tr("Video memory") => GpuShows::Memory, tr("Temperature") => GpuShows::Temperature),
             );
         }
-        if i == Island::Desktops && now.is_some() {
+        if show(i) && i == Island::Desktops && now.is_some() {
             l.pick(tr("On the desktops island"), "", picks!(cfg.bar.desktops, bar.desktops; tr("Dots") => Desks::Dots, tr("Numbers") => Desks::Numbers));
         }
     }
     // On an upright bar there is only room for the compact form.
-    if Island::ALL.iter().any(|i| i.meter() && cfg.bar.zone(*i).is_some()) && !cfg.bar.edge.upright() {
+    if (finding || selected.meter()) && Island::ALL.iter().any(|i| i.meter() && cfg.bar.zone(*i).is_some()) && !cfg.bar.edge.upright() {
         l.pick(
             tr("Meters"),
             tr("Memory, processor and the like"),
             picks!(cfg.bar.meters, bar.meters; tr("Full") => Meters::Full, tr("Compact") => Meters::Compact, tr("Only the number") => Meters::Number),
         );
     }
-    l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
-    l.toggle(tr("An arrow for the other tray icons"), tr("Opens them next to the bar instead of in quick settings"), cfg.bar.tray_arrow, |c| {
-        c.bar.tray_arrow ^= true;
-        c.bar.place_tray();
-    });
-    l.section(island_name(Island::Status));
-    let symbol = |l: &mut List, name: &str, s: Symbol| {
-        let on = cfg.status.shows(s);
-        l.switch(name, "", on, Act::Set(Rc::new(move |c| c.status.show(s, !on))));
-    };
-    let clock = cfg.status.shows(Symbol::Clock);
-    symbol(l, tr("Clock"), Symbol::Clock);
-    if clock {
-        l.toggle(tr("Show seconds"), "", cfg.status.seconds, |c| c.status.seconds ^= true);
+    if show(Island::Tray) {
+        l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
+        l.toggle(tr("An arrow for the other tray icons"), tr("Opens them next to the bar instead of in quick settings"), cfg.bar.tray_arrow, |c| {
+            c.bar.tray_arrow ^= true;
+            c.bar.place_tray();
+        });
     }
-    let widest = DateShows::ALL.iter().map(|d| l.ui.p.measure(&date_name(st, *d), 13.0, 600)).fold(0.0, f32::max);
-    l.select(tr("Date"), "", &date_name(st, cfg.status.date), widest, Menu::Date);
-    if clock && cfg.status.date != DateShows::Off {
-        l.toggle(tr("Date below the time"), "", cfg.status.two_lines, |c| c.status.two_lines ^= true);
-    }
-    l.pick(tr("A click on the clock opens"), "", picks!(cfg.status.calendar, status.calendar; tr("Home") => false, tr("Calendar") => true));
-    if cfg.weather.town.is_some() {
-        symbol(l, tr("Weather"), Symbol::Weather);
-    }
-    symbol(l, tr("Network"), Symbol::Network);
-    symbol(l, tr("Sound"), Symbol::Sound);
-    if st.battery.is_some() {
-        symbol(l, tr("Battery"), Symbol::Battery);
-        if cfg.status.shows(Symbol::Battery) {
-            l.pick(
-                tr("Battery percentage"),
-                &tr("Low is {} or less").replace("{}", &percent(Status::LOW)),
-                picks!(cfg.status.battery_percent, status.battery_percent; tr("Always") => Percentage::Always, tr("When low") => Percentage::Low, tr("Never") => Percentage::Never),
-            );
+    if show(Island::Status) {
+        l.section(island_name(Island::Status));
+        let symbol = |l: &mut List, name: &str, s: Symbol| {
+            let on = cfg.status.shows(s);
+            l.switch(name, "", on, Act::Set(Rc::new(move |c| c.status.show(s, !on))));
+        };
+        let clock = cfg.status.shows(Symbol::Clock);
+        symbol(l, tr("Show time"), Symbol::Clock);
+        if clock {
+            l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12));
+            l.toggle(tr("Show seconds"), "", cfg.status.seconds, |c| c.status.seconds ^= true);
+        }
+        let widest = DateShows::ALL.iter().map(|d| l.ui.p.measure(&date_name(st, *d), 13.0, 600)).fold(0.0, f32::max);
+        l.select(tr("Date"), "", &date_name(st, cfg.status.date), widest, Menu::Date);
+        if clock && cfg.status.date != DateShows::Off {
+            l.toggle(tr("Date below the time"), "", cfg.status.two_lines, |c| c.status.two_lines ^= true);
+        }
+        l.pick(tr("A click on the clock opens"), "", picks!(cfg.status.calendar, status.calendar; tr("Home") => false, tr("Calendar") => true));
+        if cfg.weather.town.is_some() {
+            symbol(l, tr("Weather"), Symbol::Weather);
+        }
+        symbol(l, tr("Network"), Symbol::Network);
+        symbol(l, tr("Sound"), Symbol::Sound);
+        if st.battery.is_some() {
+            symbol(l, tr("Battery"), Symbol::Battery);
+            if cfg.status.shows(Symbol::Battery) {
+                l.pick(
+                    tr("Battery percentage"),
+                    &tr("Low is {} or less").replace("{}", &percent(Status::LOW)),
+                    picks!(cfg.status.battery_percent, status.battery_percent; tr("Always") => Percentage::Always, tr("When low") => Percentage::Low, tr("Never") => Percentage::Never),
+                );
+            }
+        }
+        if st.net.bluetooth.is_some() {
+            l.toggle(tr("Batteries of devices"), tr("A small ring for each one that is connected over Bluetooth"), cfg.status.devices, |c| c.status.devices ^= true);
+        }
+        if !super::bar::opens_quick(st) {
+            l.note(tr("Right-click the bar to open the quick settings."));
+        }
+        symbol(l, tr("Microphone in use"), Symbol::Microphone);
+        symbol(l, tr("Camera in use"), Symbol::Camera);
+        l.pick(
+            tr("Keyboard language"),
+            tr("Automatic: when there is more than one"),
+            picks!(cfg.status.keyboard, status.keyboard; tr("Automatic") => Shows::Auto, tr("Always") => Shows::Always, tr("Never") => Shows::Never),
+        );
+        if cfg.status.keyboard != Shows::Never {
+            l.toggle(tr("Name it in the pill"), tr("For a moment, when the language changes"), cfg.status.keyboard_pill, |c| c.status.keyboard_pill ^= true);
         }
     }
-    if st.net.bluetooth.is_some() {
-        l.toggle(tr("Batteries of devices"), tr("A small ring for each one that is connected over Bluetooth"), cfg.status.devices, |c| c.status.devices ^= true);
+    if show(Island::Pill) {
+        pill(l);
     }
-    if !super::bar::opens_quick(st) {
-        l.note(tr("Right-click the bar to open the quick settings."));
-    }
-    symbol(l, tr("Microphone in use"), Symbol::Microphone);
-    symbol(l, tr("Camera in use"), Symbol::Camera);
-    l.pick(
-        tr("Keyboard language"),
-        tr("Automatic: when there is more than one"),
-        picks!(cfg.status.keyboard, status.keyboard; tr("Automatic") => Shows::Auto, tr("Always") => Shows::Always, tr("Never") => Shows::Never),
-    );
-    if cfg.status.keyboard != Shows::Never {
-        l.toggle(tr("Name it in the pill"), tr("For a moment, when the language changes"), cfg.status.keyboard_pill, |c| c.status.keyboard_pill ^= true);
-    }
-    pill(l);
 }
 
 fn pill(l: &mut List) {
@@ -1224,6 +1265,13 @@ fn home(l: &mut List) {
     l.pick(tr("Focus"), tr("Minutes"), picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
     l.pick(tr("Break after focus"), tr("Starts by itself"), picks!(cfg.home.break_minutes, home.break_minutes; tr("Off") => 0, "5" => 5, "10" => 10, "15" => 15));
     l.section(tr("Calendar"));
+    let [monday, saturday, sunday] = [0, 5, 6].map(|w| capital(weekday_alone(w)));
+    l.pick(tr("First day of the week"), "", picks!(cfg.general.week, general.week; tr("Automatic") => Week::Auto, &monday => Week::Monday, &saturday => Week::Saturday, &sunday => Week::Sunday));
+    let widest = Calendar::ALL.iter().map(|of| l.ui.p.measure(calendar_name(*of), 13.0, 600)).fold(0.0, f32::max);
+    l.select(tr("Calendar"), "", calendar_name(cfg.general.calendar), widest, Menu::Calendar);
+    // The one in use already is no second one.
+    let second = Some(cfg.general.second_calendar).filter(|of| *of != cfg.general.calendar).unwrap_or(Calendar::Off);
+    l.select(tr("Second calendar"), tr("Such as lunar days, below those of the month"), calendar_name(second), widest, Menu::SecondCalendar);
     l.pick(tr("Remind before events"), tr("Minutes"), picks!(cfg.home.remind_minutes, home.remind_minutes; tr("Off") => 0, "5" => 5, "10" => 10, "15" => 15, "30" => 30, "60" => 60));
 }
 
@@ -1664,6 +1712,18 @@ fn short_url(u: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn every_page_has_one_place_in_navigation() {
+        for p in Page::ALL {
+            let root = p.root();
+            assert!(Page::NAV.contains(&root), "{p:?}");
+            match p.tabs() {
+                Some(tabs) => assert!(tabs.contains(&p), "{p:?}"),
+                None => assert_eq!(p, root),
+            }
+        }
+    }
+
     #[test]
     fn every_setting_is_on_one_page_or_stays_when_all_start_over() {
         // What people have put together themselves, or what is not on a page at all.

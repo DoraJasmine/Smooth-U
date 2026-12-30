@@ -19,6 +19,10 @@ impl Preview {
         self.selected.filter(|i| order.contains(i)).or_else(|| order.iter().copied().find(|i| *i == Island::Status)).or_else(|| order.first().copied()).unwrap_or(Island::Status)
     }
 
+    pub fn choice(&self) -> Option<Island> {
+        self.selected
+    }
+
     pub fn dragging(&self) -> bool {
         self.held.is_some()
     }
@@ -76,7 +80,7 @@ impl App {
 
     pub fn select_island(&mut self, i: Island) {
         self.st.preview.selected = Some(i);
-        self.dirty |= topic::ARRANGE;
+        self.dirty |= topic::ARRANGE | topic::VIEW;
     }
 
     pub fn drag_preview(&mut self, x: f32) {
