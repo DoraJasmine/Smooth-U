@@ -254,7 +254,7 @@ fn glass_mode_cycles() -> Result<()> {
         let mut captured = false;
         let mode = if step % 2 == 0 { Glass::Live } else { Glass::Liquid };
         app.set(|c| c.look.glass = mode);
-        app.shown.panel = Some(Panel { what: What::Settings(Page::Look), monitor: app.screens[0].m.id, from: rect(0., 0., 0., 0.) });
+        app.open_settings(Page::Look, Some(app.screens[0].m.id));
         app.restyle();
         let start = Instant::now();
         while start.elapsed()

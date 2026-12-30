@@ -16,7 +16,6 @@ mod pick;
 
 mod render;
 mod search;
-#[allow(dead_code)]
 mod settings_window;
 mod start;
 mod state;

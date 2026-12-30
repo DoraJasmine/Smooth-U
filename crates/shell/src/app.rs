@@ -313,6 +313,11 @@ pub struct App {
     pub to: Services,
     pub screens: Vec<Overlay>,
     pub shown: Shown,
+    pub settings_win: Option<crate::settings_window::SettingsWindow>,
+    settings_pos: Option<(i32, i32)>,
+    pub settings_menu: Option<Panel>,
+    pub settings_tip: Option<Panel>,
+    pub settings_picker: Option<Panel>,
     pub dirty: u32,
     /// How many times something of the network was switched on or off.
     pub switched: u32,
@@ -549,6 +554,11 @@ impl App {
             to,
             screens: vec![],
             shown: Shown::default(),
+            settings_win: None,
+            settings_pos: None,
+            settings_menu: None,
+            settings_tip: None,
+            settings_picker: None,
             dirty: topic::ALL,
             switched: 0,
             microphones: false,
@@ -785,6 +795,11 @@ impl App {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         }
+        if let Some(w) = &mut self.settings_win {
+            if let Some(t) = w.tick() {
+                next = Some(next.map_or(t, |n| n.min(t)));
+            }
+        }
         if self.st.cfg.look.glass == Glass::Liquid {
             jobs::set_glass_areas(self.screens.iter().map(|s| (s.m.id, s.regions(now))).collect());
         }
@@ -808,12 +823,18 @@ impl App {
         for s in &mut self.screens {
             failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
         }
+        if let Some(w) = &mut self.settings_win {
+            failed |= w.refresh(&self.st, self.motion, self.settings_menu.as_ref(), self.settings_tip.as_ref(), self.settings_picker.as_ref(), dirty).is_err();
+        }
         // The graphics device can be taken away at any time: a driver update, a crash, sleep.
         if failed && self.gfx.recover() {
             self.restyle();
             (failed, whole) = (false, true);
             for s in &mut self.screens {
                 failed |= s.refresh(&self.st, self.motion, &self.shown, topic::ALL).is_err();
+            }
+            if let Some(w) = &mut self.settings_win {
+                failed |= w.refresh(&self.st, self.motion, self.settings_menu.as_ref(), self.settings_tip.as_ref(), self.settings_picker.as_ref(), topic::ALL).is_err();
             }
         }
         if !failed {
@@ -1197,11 +1218,12 @@ impl App {
                 }
             }
             Tick::Limits => {
-                let by = match self.panel() {
-                    Some(What::Widget(Island::Ai)) => Audience::Panel,
-                    Some(What::Settings(p)) if p.root() == Page::Ai => Audience::Panel,
-                    _ if self.shows(|i| i == Island::Ai) => Audience::Bar,
-                    _ => Audience::Nobody,
+                let by = if matches!(self.panel(), Some(What::Widget(Island::Ai))) || self.settings_page().is_some_and(|p| p.root() == Page::Ai) {
+                    Audience::Panel
+                } else if self.shows(|i| i == Island::Ai) {
+                    Audience::Bar
+                } else {
+                    Audience::Nobody
                 };
                 jobs::limits(&self.link, &self.st.cfg.ai, self.st.cfg.alerts.kettu_url.clone(), by);
                 self.after(Tick::Limits, if self.st.cfg.bar.zone(Island::Ai).is_some() { 60_000 } else { 600_000 });
@@ -1248,7 +1270,7 @@ impl App {
             Tick::Rooms => self.rooms.follow(),
             Tick::Drives => self.look_for_drives(),
             Tick::Trim => {
-                if self.shown.panel.is_none() {
+                if self.shown.panel.is_none() && self.settings_win.is_none() {
                     self.thin_out();
                     self.gfx.trim();
                     util::give_back();
@@ -1284,6 +1306,17 @@ impl App {
     fn event(&mut self, e: Ev) {
         match e {
             Ev::Active(h, on) => {
+                if self.settings_hwnd() == Some(h) {
+                    let eff = settings_active_effect(on, self.st.field, self.panel().is_some());
+                    if eff.close_menu {
+                        self.close_settings_menu();
+                    }
+                    if eff.clear_field {
+                        self.commit_field();
+                        self.set_field(None);
+                    }
+                    return;
+                }
                 if !self.screens.iter().any(|s| s.input == h) {
                     return;
                 }
@@ -1310,7 +1343,7 @@ impl App {
                     if here(&self.shown.menu) {
                         self.close_menu();
                     }
-                    if matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) {
+                    if matches!(self.panel(), Some(What::Welcome(_))) {
                         // What is typed now goes elsewhere.
                         self.set_field(None);
                     }
@@ -1444,7 +1477,24 @@ impl App {
             Ev::Drop(h, load, at, files, pictures, text) => self.dropped(h, load, at, files, pictures, text),
             Ev::Drag(h, load, at) => self.dragged(h, load, at),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
-            Ev::WindowClose(_) | Ev::WindowMoved(..) | Ev::WindowDpi(..) => {}
+            Ev::WindowClose(h) => {
+                if self.settings_hwnd() == Some(h) {
+                    self.close_settings();
+                }
+            }
+            Ev::WindowMoved(h, x, y) => {
+                if let Some(w) = self.settings_win.as_mut().filter(|w| w.hwnd == h) {
+                    self.settings_pos = Some((x, y));
+                    w.moved(x, y);
+                }
+            }
+            Ev::WindowDpi(h, dpi, r) => {
+                if let Some(w) = self.settings_win.as_mut().filter(|w| w.hwnd == h) {
+                    let _ = w.dpi_changed(&self.st, self.motion, dpi, r);
+                    self.settings_pos = Some(w.pos);
+                    self.dirty |= topic::VIEW;
+                }
+            }
             e => self.input(e),
         }
     }
@@ -2227,6 +2277,9 @@ impl App {
             let wall = self.walls.get(&s.m.id).filter(|_| self.st.needs_wall(s.host_blur));
             let _ = s.restyle(&self.st, self.motion, solid, wall);
         }
+        if let Some(w) = &mut self.settings_win {
+            let _ = w.restyle(&self.st, self.motion);
+        }
         let live = self.st.cfg.look.glass == Glass::Liquid && !solid && !self.st.saving();
         if !live {
             smooth_compose::liquid_gpu::LiquidGpu::release();
@@ -2383,8 +2436,23 @@ impl App {
                 taskbar::give_back(Duration::ZERO);
             }
         }
+        self.reclamp_settings();
         self.wallpaper();
         self.look_around();
+    }
+
+    fn reclamp_settings(&mut self) {
+        let Some(w) = &mut self.settings_win else { return };
+        let all = util::monitors();
+        let target = all.iter().find(|m| m.id == w.monitor).or_else(|| self.screens.first().map(|s| &s.m)).or_else(|| all.first());
+        let Some(m) = target else { return };
+        let px_size = ((w.ctx.w * w.scale).round() as i32, (w.ctx.h * w.scale).round() as i32);
+        let clamped = crate::settings_window::initial_pos(Some(w.pos), px_size, m);
+        if clamped != w.pos || m.id != w.monitor {
+            win::place(w.hwnd, clamped.0, clamped.1, px_size.0, px_size.1);
+            w.moved(clamped.0, clamped.1);
+            self.settings_pos = Some(w.pos);
+        }
     }
 
     /// The words that go with what is playing, as far as they are known. Who skips through a list wants none of them, so
@@ -2798,10 +2866,6 @@ impl App {
         if self.game || changed || moved {
             self.leave_to_game();
         }
-        // The settings stay open next to other windows, but not on top of a video.
-        if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Settings(_)) && self.covered.contains(&p.monitor) && wins::fullscreen(front) == Some(p.monitor)) {
-            self.close(false);
-        }
         self.aside();
     }
     /// Show as much of the bar on each screen as is wanted there.
@@ -2940,6 +3004,111 @@ impl App {
     pub fn panel(&self) -> Option<&What> {
         self.shown.panel.as_ref().map(|p| &p.what)
     }
+    pub fn settings_hwnd(&self) -> Option<isize> {
+        self.settings_win.as_ref().map(|w| w.hwnd)
+    }
+    pub fn settings_page(&self) -> Option<Page> {
+        self.settings_win.as_ref().map(|w| w.page)
+    }
+    fn prepare_settings(&mut self, page: Page) {
+        self.st.drafts.remove(&Field::Find);
+        let c = &self.st.cfg;
+        for (f, t) in [(Field::Name, &c.general.name), (Field::Words, &c.pill.words), (Field::Engine, &c.search.own), (Field::Github, &c.feeds.github), (Field::KettuUrl, &c.alerts.kettu_url)] {
+            self.st.drafts.insert(f, TextBox::new(t));
+        }
+        if page == Page::General {
+            self.st.autostart = crate::install::autostart();
+        }
+        self.st.claude_ready = crate::install::claude_ready();
+        if page.root() == Page::Ai {
+            self.after(Tick::Limits, 0);
+        }
+    }
+    pub fn open_settings(&mut self, page: Page, monitor: Option<isize>) {
+        if self.panel().is_none() || self.st.field.is_some_and(is_settings_field) {
+            self.commit_field();
+            self.set_field(None);
+        }
+        self.settings_menu = None;
+        self.settings_tip = None;
+        if let Some(w) = &mut self.settings_win {
+            w.page = page;
+            let hwnd = w.hwnd;
+            win::restore_and_focus(hwnd);
+            self.prepare_settings(page);
+            self.dirty |= topic::VIEW;
+            return;
+        }
+        let all = util::monitors();
+        let target = monitor
+            .and_then(|id| self.screen(id).map(|s| s.m.clone()).or_else(|| all.iter().find(|m| m.id == id).cloned()))
+            .or_else(|| {
+                let id = self.here();
+                self.screen(id).map(|s| s.m.clone()).or_else(|| all.iter().find(|m| m.id == id).cloned())
+            })
+            .or_else(|| self.screens.first().map(|s| s.m.clone()))
+            .or_else(|| all.into_iter().next());
+        let Some(m) = target else { return };
+        self.prepare_settings(page);
+        if let Ok(w) = crate::settings_window::SettingsWindow::new(&self.gfx, &self.st, self.motion, &m, page, self.settings_pos) {
+            self.settings_win = Some(w);
+            self.dirty |= topic::VIEW;
+        }
+    }
+    pub fn close_settings(&mut self) {
+        let Some(w) = self.settings_win.take() else { return };
+        self.settings_pos = Some(w.pos);
+        let hwnd = w.hwnd;
+        drop(w);
+        self.settings_menu = None;
+        self.settings_tip = None;
+        self.settings_picker = None;
+        if self.hover.is_some_and(|(h, _, _)| h == hwnd) {
+            self.hover = None;
+        }
+        if self.edge.is_some_and(|(h, _)| h == hwnd) {
+            self.edge = None;
+        }
+        if self.pointer.is_some_and(|(h, _, _)| h == hwnd) {
+            self.pointer = None;
+        }
+        if self.focus.is_some_and(|(h, _, _)| h == hwnd) {
+            self.show_focus(None);
+        }
+        if self.panel().is_none() || self.st.field.is_some_and(is_settings_field) {
+            self.commit_field();
+            self.set_field(None);
+        }
+        self.try_wheel();
+        self.dirty |= topic::VIEW;
+        self.later(Tick::Trim, 5000);
+    }
+    pub fn minimize_settings(&mut self) {
+        if let Some(w) = &self.settings_win {
+            let hwnd = w.hwnd;
+            self.close_settings_menu();
+            win::minimize(hwnd);
+        }
+    }
+    pub fn open_settings_menu(&mut self, what: What, x: f32, y: f32) {
+        self.prepare_menu(&what);
+        self.settings_tip = None;
+        self.cancel(Tick::Tip);
+        if self.focus.is_some_and(|(h, _, _)| Some(h) == self.settings_hwnd()) {
+            self.show_focus(None);
+        }
+        let monitor = self.settings_win.as_ref().map_or(self.st.monitor, |w| w.monitor);
+        self.settings_menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
+        self.dirty |= topic::VIEW;
+    }
+    pub fn close_settings_menu(&mut self) {
+        if self.settings_menu.take().is_some() {
+            if self.focus.is_some_and(|(h, _, _)| Some(h) == self.settings_hwnd()) {
+                self.show_focus(None);
+            }
+            self.dirty |= topic::VIEW;
+        }
+    }
     /// The screen to open something on when nobody said which.
     pub fn here(&self) -> isize {
         let (x, y) = util::cursor();
@@ -3020,6 +3189,10 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        if let OpenTarget::Settings(page) = route_open(&what) {
+            self.open_settings(page, monitor);
+            return;
+        }
         self.stop_tray_hover();
         if matches!(self.grab, crate::input::Grab::Start { .. }) {
             win::capture(None);
@@ -3072,8 +3245,7 @@ impl App {
             }
             self.switch_cursor = matches!(what, What::Switcher).then(|| self.pointer());
         }
-        // Choosing the page that is there already ends a search for a setting.
-        if fresh || was || matches!(what, What::Settings(_)) {
+        if fresh || was {
             self.prepare(&what, calendar_switch);
         }
         self.dirty |= topic::VIEW;
@@ -3194,18 +3366,6 @@ impl App {
                 self.st.top.clear();
                 self.later(Tick::Stats, 0);
             }
-            What::Settings(page) => {
-                self.st.drafts.remove(&Field::Find);
-                let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Words, &c.pill.words), (Field::Engine, &c.search.own), (Field::Github, &c.feeds.github), (Field::KettuUrl, &c.alerts.kettu_url)]
-                {
-                    self.st.drafts.insert(f, TextBox::new(t));
-                }
-                if *page == Page::General {
-                    self.st.autostart = crate::install::autostart();
-                }
-                self.st.claude_ready = crate::install::claude_ready();
-            }
             _ => {}
         }
     }
@@ -3230,8 +3390,10 @@ impl App {
             What::Start => self.theirs.closed(),
             _ => {}
         }
-        self.commit_field();
-        self.set_field(None);
+        if self.settings_win.is_none() || !self.st.field.is_some_and(is_settings_field) || (self.st.field == Some(Field::Town) && matches!(p.what, What::Weather)) {
+            self.commit_field();
+            self.set_field(None);
+        }
         self.st.start_folder = None;
         self.forget_password();
         self.st.only = None;
@@ -3305,6 +3467,16 @@ impl App {
             self.hand_back();
         }
     }
+    fn prepare_menu(&mut self, what: &What) {
+        if *what == What::Menu(Menu::Fonts) {
+            self.st.fonts = self.gfx.shared.families();
+        }
+        match what {
+            What::Menu(Menu::Power) => self.st.can_hibernate = util::session::can_hibernate(),
+            What::Menu(Menu::Adapter) => self.st.adapters = stats::adapters(),
+            _ => {}
+        }
+    }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
         self.stop_tray_hover();
         self.clear_tray_menu();
@@ -3319,17 +3491,10 @@ impl App {
         if let What::Menu(Menu::App(id) | Menu::One(id, _)) = &what {
             self.st.in_tray = self.windows_behind(id).is_empty() && self.icon_behind(id).is_some();
         }
-        if what == What::Menu(Menu::Fonts) {
-            self.st.fonts = self.gfx.shared.families();
-        }
+        self.prepare_menu(&what);
         self.shown.tip = None;
         self.cancel(Tick::Tip);
         self.show_focus(None);
-        match what {
-            What::Menu(Menu::Power) => self.st.can_hibernate = util::session::can_hibernate(),
-            What::Menu(Menu::Adapter) => self.st.adapters = stats::adapters(),
-            _ => {}
-        }
         if what == What::Menu(Menu::Keyboard) {
             let front = wins::foreground();
             let target = if self.screens.iter().any(|s| s.input == front) { self.before } else { front };
@@ -4230,6 +4395,10 @@ impl App {
         tray::stop();
         smooth_platform::indicator::stop();
         self.stop_tray_hover();
+        self.settings_win = None;
+        self.settings_menu = None;
+        self.settings_tip = None;
+        self.settings_picker = None;
         self.screens.clear();
         if !self.run.hands_off {
             taskbar::give_back(Duration::from_secs(2));
@@ -4368,6 +4537,68 @@ fn apply_kettu(
             Some((None, Vec::new()))
         }
     }
+}
+
+/// Whether a text field belongs to the standalone Settings window.
+fn is_settings_field(f: Field) -> bool {
+    matches!(f, Field::Program | Field::Town | Field::Github | Field::Calendar | Field::Limits | Field::KettuUrl | Field::Name | Field::Words | Field::Engine | Field::Find)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OpenTarget {
+    Settings(Page),
+    Overlay,
+}
+
+fn route_open(what: &What) -> OpenTarget {
+    match what {
+        What::Settings(page) => OpenTarget::Settings(*page),
+        _ => OpenTarget::Overlay,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SettingsActiveEffect {
+    close_window: bool,
+    close_menu: bool,
+    clear_field: bool,
+}
+
+fn settings_active_effect(active: bool, field: Option<Field>, overlay_open: bool) -> SettingsActiveEffect {
+    if active {
+        SettingsActiveEffect { close_window: false, close_menu: false, clear_field: false }
+    } else {
+        SettingsActiveEffect {
+            close_window: false,
+            close_menu: true,
+            clear_field: !overlay_open || field.is_some_and(is_settings_field),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MenuTarget {
+    Settings,
+    Overlay,
+}
+
+pub(crate) fn route_menu_action(
+    slot: Slot,
+    settings_open: bool,
+    overlay_in_middle: bool,
+    hover_on_settings: bool,
+    foreground_is_settings: bool,
+    from_settings_menu: bool,
+) -> MenuTarget {
+    if from_settings_menu || (slot == Slot::Sheet && settings_open && (!overlay_in_middle || hover_on_settings || foreground_is_settings)) {
+        MenuTarget::Settings
+    } else {
+        MenuTarget::Overlay
+    }
+}
+
+pub(super) fn scroll_try_here(settings_page: Option<Page>, settings_hwnd: Option<isize>, hover: Option<(isize, Slot, Option<Place>)>) -> bool {
+    settings_page == Some(Page::Scroll) && settings_hwnd.is_some_and(|h| matches!(hover, Some((w, Slot::Sheet, _)) if w == h))
 }
 
 #[cfg(test)]
@@ -4543,5 +4774,62 @@ mod tests {
         assert!(pill_has_news(&st, 0, false), "transient volume overlay still wakes Side::Pill");
         st.track = None;
         assert_eq!(panel_anchor_island(&st, &What::Player), Island::Pill);
+    }
+
+    #[test]
+    fn settings_panel_decision_is_independent_of_overlay_panel() {
+        assert_eq!(route_open(&What::Settings(Page::General)), OpenTarget::Settings(Page::General));
+        assert_eq!(route_open(&What::Settings(Page::Shadows)), OpenTarget::Settings(Page::Shadows));
+        assert_eq!(route_open(&What::Start), OpenTarget::Overlay);
+        assert_eq!(route_open(&What::Home), OpenTarget::Overlay);
+        assert_eq!(route_open(&What::Quick(Quick::Main)), OpenTarget::Overlay);
+        assert_eq!(route_open(&What::Welcome(0)), OpenTarget::Overlay);
+        assert_eq!(route_open(&What::Switcher), OpenTarget::Overlay);
+    }
+
+    #[test]
+    fn settings_deactivate_clears_menu_and_field_without_closing_window() {
+        assert_eq!(
+            settings_active_effect(false, Some(Field::Find), false),
+            SettingsActiveEffect { close_window: false, close_menu: true, clear_field: true }
+        );
+        assert_eq!(
+            settings_active_effect(false, None, false),
+            SettingsActiveEffect { close_window: false, close_menu: true, clear_field: true }
+        );
+        // Losing focus on Settings must not clobber a field owned by an open overlay panel (e.g. Start).
+        assert_eq!(
+            settings_active_effect(false, Some(Field::Search), true),
+            SettingsActiveEffect { close_window: false, close_menu: true, clear_field: false }
+        );
+        assert_eq!(
+            settings_active_effect(false, Some(Field::Name), true),
+            SettingsActiveEffect { close_window: false, close_menu: true, clear_field: true }
+        );
+        assert_eq!(
+            settings_active_effect(true, Some(Field::Find), false),
+            SettingsActiveEffect { close_window: false, close_menu: false, clear_field: false }
+        );
+    }
+
+    #[test]
+    fn settings_menu_and_close_routing() {
+        assert_eq!(route_menu_action(Slot::Sheet, true, false, false, false, false), MenuTarget::Settings);
+        assert_eq!(route_menu_action(Slot::Sheet, false, false, false, false, false), MenuTarget::Overlay);
+        assert_eq!(route_menu_action(Slot::Sheet, true, true, false, false, false), MenuTarget::Overlay);
+        assert_eq!(route_menu_action(Slot::Sheet, true, true, true, false, false), MenuTarget::Settings);
+        assert_eq!(route_menu_action(Slot::Sheet, true, true, false, true, false), MenuTarget::Settings);
+        assert_eq!(route_menu_action(Slot::Pop, true, false, false, true, false), MenuTarget::Overlay);
+        assert_eq!(route_menu_action(Slot::Bar(Island::Apps), true, false, false, true, false), MenuTarget::Overlay);
+        assert_eq!(route_menu_action(Slot::Menu, true, false, false, false, true), MenuTarget::Settings);
+    }
+
+    #[test]
+    fn scroll_feel_preview_tracks_settings_window_hover() {
+        assert!(scroll_try_here(Some(Page::Scroll), Some(42), Some((42, Slot::Sheet, None))));
+        assert!(!scroll_try_here(Some(Page::General), Some(42), Some((42, Slot::Sheet, None))));
+        assert!(!scroll_try_here(Some(Page::Scroll), Some(42), Some((99, Slot::Sheet, None))));
+        assert!(!scroll_try_here(Some(Page::Scroll), Some(42), Some((42, Slot::Menu, None))));
+        assert!(!scroll_try_here(Some(Page::Scroll), None, Some((42, Slot::Sheet, None))));
     }
 }

@@ -609,7 +609,6 @@ pub fn bind_host(show: isize, renew: bool) -> bool {
 }
 
 /// A standalone top-level borderless rounded glass window for Settings.
-#[allow(dead_code)]
 pub fn settings_window(title: &str, x: i32, y: i32, w: i32, h: i32, dark: bool) -> Result<(isize, bool)> {
     use windows::Win32::Graphics::Dwm::*;
     use windows::Win32::UI::Controls::MARGINS;
@@ -639,7 +638,6 @@ pub fn settings_window(title: &str, x: i32, y: i32, w: i32, h: i32, dark: bool) 
     }
 }
 
-#[allow(dead_code)]
 pub fn set_dark_frame(h: isize, dark: bool) {
     use windows::Win32::Graphics::Dwm::*;
     let on = BOOL::from(dark);
@@ -656,14 +654,12 @@ pub fn start_drag(h: isize) {
     }
 }
 
-#[allow(dead_code)]
 pub fn minimize(h: isize) {
     unsafe {
         let _ = ShowWindow(hwnd(h), SW_MINIMIZE);
     }
 }
 
-#[allow(dead_code)]
 pub fn restore_and_focus(h: isize) {
     unsafe {
         let w = hwnd(h);

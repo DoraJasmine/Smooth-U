@@ -1,7 +1,7 @@
 //! Doing what was asked for.
-use crate::app::{App, Tick};
+use crate::app::{route_menu_action, App, MenuTarget, Tick};
 use crate::jobs;
-use crate::overlay::{floats, grows_from, Slot};
+use crate::overlay::{floats, grows_from, in_the_middle, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
@@ -102,28 +102,43 @@ impl App {
     pub fn act(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
         let chosen = at.slot == Slot::Menu;
-        if chosen {
+        let settings_chosen = chosen && self.settings_menu.is_some() && (self.shown.menu.is_none() || self.settings_hwnd().is_some_and(|h| wins::foreground() == h));
+        if settings_chosen {
+            self.close_settings_menu();
+        } else if chosen {
             self.close_menu();
         }
-        let done = chosen && brings_nothing(&a);
+        let settings_target = route_menu_action(
+            at.slot,
+            self.settings_win.is_some(),
+            self.panel().is_some_and(in_the_middle),
+            self.settings_hwnd().is_some_and(|h| self.hover.is_some_and(|(w, _, _)| w == h)),
+            self.settings_hwnd().is_some_and(|h| wins::foreground() == h),
+            settings_chosen,
+        ) == MenuTarget::Settings;
+        let done = chosen && !settings_chosen && brings_nothing(&a);
         match a {
             Act::None | Act::Slide(_) => {}
             Act::Open(What::Menu(m)) => {
                 let mut point = (at.x, at.y);
-                // A menu of the bar has nothing to do with the panel that is open next to it.
-                if let Slot::Bar(i) = at.slot {
-                    if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i)) {
-                        let was = self.screen(at.monitor).and_then(|s| s.island(i));
-                        // The keyboard goes back to the same window, only later.
-                        let before = self.before;
-                        self.close(false);
-                        self.before = before;
-                        if let Some((was, is)) = was.zip(self.screen(at.monitor).and_then(|s| s.resting_island(&self.st, i))) {
-                            point = crate::layout::follow_island(self.st.cfg.bar.edge, point, was, is);
+                if settings_target {
+                    self.open_settings_menu(What::Menu(m), point.0, point.1);
+                } else {
+                    // A menu of the bar has nothing to do with the panel that is open next to it.
+                    if let Slot::Bar(i) = at.slot {
+                        if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i)) {
+                            let was = self.screen(at.monitor).and_then(|s| s.island(i));
+                            // The keyboard goes back to the same window, only later.
+                            let before = self.before;
+                            self.close(false);
+                            self.before = before;
+                            if let Some((was, is)) = was.zip(self.screen(at.monitor).and_then(|s| s.resting_island(&self.st, i))) {
+                                point = crate::layout::follow_island(self.st.cfg.bar.edge, point, was, is);
+                            }
                         }
                     }
+                    self.open_menu(What::Menu(m), at.monitor, point.0, point.1)
                 }
-                self.open_menu(What::Menu(m), at.monitor, point.0, point.1)
             }
             // It must not take the keyboard from whatever the screenshot is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
@@ -143,8 +158,14 @@ impl App {
                     self.open(w, Some(at.monitor), from)
                 }
             }
-            Act::Close => self.close(true),
-            Act::MinimizeSettings => {}
+            Act::Close => {
+                if settings_target {
+                    self.close_settings();
+                } else {
+                    self.close(true);
+                }
+            }
+            Act::MinimizeSettings => self.minimize_settings(),
             // The menu has the keyboard at the moment.
             Act::ToggleInputMode => {
                 let _ = self.to.language.send(smooth_platform::language::Cmd::Toggle(wins::foreground()));
@@ -1233,6 +1254,7 @@ impl App {
     /// The colour under the pointer, and the click that takes it.
     pub fn picked(&mut self, p: Option<(smooth_core::color::Color, i32, i32, bool)>) {
         self.shown.picker = None;
+        self.settings_picker = None;
         self.dirty |= topic::VIEW;
         let Some((c, x, y, taken)) = p else { return };
         let hex = c.hex();
