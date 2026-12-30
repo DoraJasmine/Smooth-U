@@ -1464,8 +1464,9 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                     ui.icon_button(r.center(28.0, 28.0), g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()));
                 });
             }
-            if let Some((label, name, act, w)) = super::note::extra(f.sh, t) {
-                f.add(w, |ui, r| ui.button(r.center(w, 28.0), None, &label, Kind::Normal, act).label = name.into());
+            for (idx, (label, name, act, w)) in super::note::extra(f.sh, t).into_iter().enumerate() {
+                let kind = if matches!(t.to, To::KettuRequest { .. }) && idx == 0 { Kind::Primary } else { Kind::Normal };
+                f.add(w, |ui, r| ui.button(r.center(w, 28.0), None, &label, kind, act).label = name.into());
                 f.gap(6.0);
             }
             f.add(30.0, |ui, r| {
@@ -1598,9 +1599,12 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
             let list = st.busy_agents();
             let waits = list.first().is_some_and(|a| a.phase.waits());
             f.gap(10.0);
-            f.add(26.0, |ui, r| match st.t3() {
+            f.add(26.0, |ui, r| match list.first().and_then(|a| st.app_by(a.by)) {
                 Some(a) => ui.picture(&IconRef::App(a.id.clone()), r.center(26.0, 26.0)),
-                None => ui.p.icon(g::CODE, r, 16.0, c.dim),
+                None => match list.first() {
+                    Some(a) if a.by != Maker::T3 => super::marks::draw(ui.p, a.by.name(), r.center(20.0, 20.0), c.text),
+                    _ => ui.p.icon(g::CODE, r, 16.0, c.dim),
+                },
             });
             f.gap(3.0);
             f.text(&list.len().to_string(), 13.0, 600, if waits { c.warn } else { c.text });

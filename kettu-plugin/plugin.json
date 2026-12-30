@@ -1,0 +1,94 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "smooth-u-bridge",
+  "displayName": "Smooth U Bridge",
+  "version": "0.1.0",
+  "description": "Local loopback bridge connecting Kettu to Smooth U.",
+  "license": "MIT",
+  "category": "desktop",
+  "keywords": ["smooth-u", "taskbar", "bridge", "usage", "approvals"],
+  "locales": {
+    "en": {
+      "name": "Smooth U Bridge",
+      "title": "Smooth U Bridge",
+      "description": "Local loopback bridge connecting Kettu to Smooth U.",
+      "summary": "Live loopback bridge for Smooth U."
+    },
+    "zh-CN": {
+      "name": "Smooth U 桥接",
+      "title": "Smooth U 桥接",
+      "description": "连接 Kettu 与 Smooth U 的本地桥接。",
+      "summary": "面向 Smooth U 的本地回环桥接插件。"
+    }
+  },
+  "extensions": {
+    "sh.kettu": {
+      "format": 1,
+      "api": 1,
+      "script": "./sh.kettu/main.js",
+      "kettu": ">=0.1.100",
+      "category": "desktop",
+      "tags": ["taskbar", "status", "bridge", "usage", "approvals"],
+      "title": {
+        "en": "Smooth U Bridge",
+        "zh-CN": "Smooth U 桥接"
+      },
+      "description": {
+        "en": "Local loopback bridge connecting Kettu to Smooth U.",
+        "zh-CN": "连接 Kettu 与 Smooth U 的本地桥接。"
+      },
+      "permissions": [
+        "sessions.summary",
+        "usage.read",
+        "background",
+        "network.listen",
+        "requests.answer"
+      ],
+      "events": [
+        "session.created",
+        "session.started",
+        "session.activityChanged",
+        "session.renamed",
+        "session.toolFinished",
+        "session.turnEnded",
+        "session.needsUser",
+        "session.archived",
+        "session.unarchived",
+        "session.pullRequestChanged"
+      ],
+      "background": {
+        "start": true,
+        "every": "1m"
+      },
+      "channels": [
+        {
+          "id": "smooth-u",
+          "title": {
+            "en": "Smooth U Approvals",
+            "zh-CN": "Smooth U 审批"
+          },
+          "description": {
+            "en": "Forwards plain permission requests to Smooth U so you can allow once or deny them from the taskbar.",
+            "zh-CN": "将普通权限请求转发至 Smooth U，便于在任务栏上单次允许或拒绝。"
+          }
+        }
+      ],
+      "views": [
+        {
+          "id": "status",
+          "kind": "page",
+          "page": true,
+          "icon": "globe",
+          "title": {
+            "en": "Smooth U Bridge",
+            "zh-CN": "Smooth U 桥接"
+          },
+          "description": {
+            "en": "Loopback listener status, counts, and setup guide for Smooth U.",
+            "zh-CN": "Smooth U 本地回环监听状态、统计信息与配置说明。"
+          }
+        }
+      ]
+    }
+  }
+}

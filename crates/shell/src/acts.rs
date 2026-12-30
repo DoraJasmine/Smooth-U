@@ -438,8 +438,15 @@ impl App {
                     self.dirty |= topic::NOTES;
                 }
                 let session = self.st.agents.iter().flatten().find(|a| a.id == id && a.by != Maker::T3);
+                let is_kettu = session.is_some_and(|a| a.by == Maker::Kettu) || self.st.kettu_links.contains_key(&id);
                 let shows = self.st.app_by(Maker::OpenCode).filter(|_| session.is_some_and(|a| a.by == Maker::OpenCode));
-                if let Some(app) = shows {
+                if is_kettu {
+                    let url = match self.st.kettu_links.get(&id) {
+                        Some(l) => smooth_platform::kettu::link(&l.session_id, l.host_id.as_deref()),
+                        None => smooth_platform::kettu::link(&id, None),
+                    };
+                    self.act(Act::Url(url), at);
+                } else if let Some(app) = shows {
                     self.act(Act::Url(smooth_platform::opencode::link(&app.name, &id)), at);
                 } else if let Some(a) = session {
                     let (window, title) = (self.st.window(a).map(|w| w.hwnd), a.title.clone());
@@ -450,6 +457,16 @@ impl App {
                 } else if let Some(link) = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::link(&r, &id)) {
                     self.act(Act::Url(link), at);
                 }
+            }
+            Act::KettuAnswer(id, allow) => {
+                self.st.kettu_answered.insert(id.clone());
+                self.st.kettu_requests.retain(|r| r.id != id);
+                self.st.pending_toasts.retain(|t| !matches!(&t.to, To::KettuRequest { request, .. } if *request == id));
+                if self.st.toast.as_ref().is_some_and(|t| matches!(&t.to, To::KettuRequest { request, .. } if *request == id)) {
+                    self.st.toast = self.st.pending_toasts.pop_front();
+                    self.dirty |= topic::NOTES;
+                }
+                jobs::kettu_answer(&self.link, self.st.cfg.alerts.kettu_url.clone(), id, allow);
             }
             Act::NoteOpen(id) => {
                 let note = self.st.note(id).cloned();
@@ -1178,7 +1195,7 @@ impl App {
                 self.set_field(None);
                 self.set(|c| c.scroll.list(&text));
             }
-            Field::Name | Field::Words | Field::Engine | Field::Github => self.set_field(None),
+            Field::Name | Field::Words | Field::Engine | Field::Github | Field::KettuUrl => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -1200,6 +1217,13 @@ impl App {
             Field::Github => {
                 let name = feeds::github_user(&t).to_string();
                 self.set(|c| c.feeds.github = name)
+            }
+            Field::KettuUrl => {
+                if t.is_empty() || smooth_core::kettu::is_loopback_url(&t) {
+                    self.set(|c| c.alerts.kettu_url = t);
+                } else {
+                    self.say(tr("Not connected"), tr("Paste the address from Kettu's Smooth U Bridge plugin"));
+                }
             }
             _ => {}
         }

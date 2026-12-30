@@ -9,9 +9,10 @@ pub enum Maker {
     T3,
     Copilot,
     OpenCode,
+    Kettu,
 }
 impl Maker {
-    pub const ALL: [Maker; 3] = [Maker::T3, Maker::Copilot, Maker::OpenCode];
+    pub const ALL: [Maker; 4] = [Maker::T3, Maker::Copilot, Maker::OpenCode, Maker::Kettu];
     pub fn name(self) -> &'static str {
         self.apps()[0]
     }
@@ -21,6 +22,7 @@ impl Maker {
             Maker::T3 => &["T3 Code"],
             Maker::Copilot => &["GitHub Copilot"],
             Maker::OpenCode => &["OpenCode", "OpenChamber"],
+            Maker::Kettu => &["Kettu"],
         }
     }
 }

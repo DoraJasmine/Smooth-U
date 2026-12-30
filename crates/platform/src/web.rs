@@ -1,7 +1,7 @@
 //! Fetching documents, and new versions of the program.
 use std::ffi::c_void;
 use windows::core::*;
-use windows::Win32::Foundation::{ERROR_FILE_TOO_LARGE, E_INVALIDARG};
+use windows::Win32::Foundation::{ERROR_FILE_TOO_LARGE, ERROR_INSUFFICIENT_BUFFER, E_INVALIDARG};
 use windows::Win32::Networking::WinHttp::*;
 
 struct Handle(*mut c_void);
@@ -23,6 +23,108 @@ impl Drop for Handle {
 }
 
 const LIMIT: usize = 8 << 20;
+const LOOPBACK_LIMIT: usize = 1 << 20;
+
+/// What a loopback HTTP request answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoopbackReply {
+    pub status: u32,
+    pub body: String,
+    pub etag: Option<String>,
+}
+
+/// HTTP GET to a strict loopback URL (`127.0.0.1` or `localhost`). Never uses a proxy, never follows redirects, and redacts secret paths in errors.
+pub fn loopback_get(url: &str, etag: Option<&str>) -> std::result::Result<LoopbackReply, String> {
+    let header = etag.map(sanitize_etag).filter(|e| !e.is_empty()).map(|e| format!("If-None-Match: \"{e}\"\r\n"));
+    loopback_request(url, w!("GET"), header.as_deref(), None)
+}
+
+/// HTTP POST with a JSON body to a strict loopback URL (`127.0.0.1` or `localhost`). Never uses a proxy, never follows redirects, and redacts secret paths in errors.
+pub fn loopback_post(url: &str, body: &str) -> std::result::Result<LoopbackReply, String> {
+    loopback_request(url, w!("POST"), Some("Content-Type: application/json\r\n"), Some(body.as_bytes()))
+}
+
+fn sanitize_etag(e: &str) -> String {
+    let e = e.trim();
+    let e = e.strip_prefix("W/").unwrap_or(e);
+    e.trim_matches('"').chars().filter(|c| !c.is_control() && *c != '"').collect()
+}
+
+fn loopback_request(url: &str, method: PCWSTR, headers: Option<&str>, body: Option<&[u8]>) -> std::result::Result<LoopbackReply, String> {
+    let redacted = smooth_core::kettu::redact_url(url);
+    if !smooth_core::kettu::is_loopback_url(url) {
+        return Err(format!("refused non-loopback URL ({redacted})"));
+    }
+    let fail = |e: Error| format!("loopback request failed: {} ({redacted})", e.message());
+    unsafe {
+        let wide: Vec<u16> = url.encode_utf16().collect();
+        if wide.is_empty() {
+            return Err(format!("empty URL ({redacted})"));
+        }
+        let mut u = URL_COMPONENTS { dwStructSize: size_of::<URL_COMPONENTS>() as u32, dwHostNameLength: u32::MAX, dwUrlPathLength: u32::MAX, ..Default::default() };
+        WinHttpCrackUrl(&wide, 0, &mut u).map_err(fail)?;
+        if u.nScheme != WINHTTP_INTERNET_SCHEME_HTTP || u.nPort == 0 {
+            return Err(format!("refused non-loopback URL ({redacted})"));
+        }
+        let host_slice = std::slice::from_raw_parts(u.lpszHostName.0, u.dwHostNameLength as usize);
+        let host_str = String::from_utf16_lossy(host_slice);
+        if host_str != "127.0.0.1" && !host_str.eq_ignore_ascii_case("localhost") {
+            return Err(format!("refused non-loopback URL ({redacted})"));
+        }
+        let host = HSTRING::from_wide(host_slice);
+        // SAFETY: the host pointer lies inside wide, which outlives this block.
+        let after = u.lpszHostName.0.offset_from(wide.as_ptr()) as usize + u.dwHostNameLength as usize;
+        let path = HSTRING::from_wide(&request_path(&wide[after..]));
+        let agent = HSTRING::from(concat!("Smooth-U/", env!("CARGO_PKG_VERSION"), " (https://github.com/Walifun/Smooth-U)"));
+        let s = Handle::new(WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_NO_PROXY, None, None, 0)).map_err(fail)?;
+        WinHttpSetTimeouts(s.0, 500, 500, 1000, 1500).map_err(fail)?;
+        let c = Handle::new(WinHttpConnect(s.0, &host, u.nPort, 0)).map_err(fail)?;
+        let r = Handle::new(WinHttpOpenRequest(c.0, method, &path, None, None, std::ptr::null(), WINHTTP_OPEN_REQUEST_FLAGS(0))).map_err(fail)?;
+        let disable = WINHTTP_DISABLE_REDIRECTS.to_ne_bytes();
+        WinHttpSetOption(Some(r.0), WINHTTP_OPTION_DISABLE_FEATURE, Some(&disable)).map_err(fail)?;
+        let hdr_wide: Option<Vec<u16>> = headers.map(|h| h.encode_utf16().collect());
+        let (ptr, len) = match body {
+            Some(b) if !b.is_empty() => (Some(b.as_ptr() as _), b.len() as u32),
+            _ => (None, 0),
+        };
+        WinHttpSendRequest(r.0, hdr_wide.as_deref(), ptr, len, len, 0).map_err(fail)?;
+        WinHttpReceiveResponse(r.0, std::ptr::null_mut()).map_err(fail)?;
+        let (mut code, mut n) = (0u32, 4u32);
+        WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut code as *mut _ as _), &mut n, std::ptr::null_mut()).map_err(fail)?;
+        let etag = query_header(r.0, WINHTTP_QUERY_ETAG).map(|v| sanitize_etag(&v)).filter(|v| !v.is_empty());
+        let mut out = vec![];
+        if code != 204 && code != 304 {
+            let mut b = [0u8; 16384];
+            loop {
+                let mut n = 0;
+                WinHttpReadData(r.0, b.as_mut_ptr() as _, b.len() as u32, &mut n).map_err(fail)?;
+                if n == 0 {
+                    break;
+                }
+                if out.len() + n as usize > LOOPBACK_LIMIT {
+                    return Err(format!("response exceeded {LOOPBACK_LIMIT} bytes ({redacted})"));
+                }
+                out.extend_from_slice(&b[..n as usize]);
+            }
+        }
+        Ok(LoopbackReply { status: code, body: String::from_utf8_lossy(&out).into_owned(), etag })
+    }
+}
+
+unsafe fn query_header(r: *mut c_void, info: u32) -> Option<String> {
+    let mut bytes = 0u32;
+    let err = WinHttpQueryHeaders(r, info, None, None, &mut bytes, std::ptr::null_mut()).err()?;
+    if err.code() != ERROR_INSUFFICIENT_BUFFER.to_hresult() || !(2..=4096).contains(&bytes) {
+        return None;
+    }
+    let mut buf = vec![0u16; (bytes as usize).div_ceil(2)];
+    let mut len = (buf.len() * 2) as u32;
+    WinHttpQueryHeaders(r, info, None, Some(buf.as_mut_ptr() as _), &mut len, std::ptr::null_mut()).ok()?;
+    let chars = (len as usize) / 2;
+    let s = String::from_utf16_lossy(&buf[..chars.min(buf.len())]);
+    let s = s.trim_end_matches('\0').trim().to_owned();
+    (!s.is_empty()).then_some(s)
+}
 
 pub fn get(url: &str) -> Result<String> {
     get_up_to(url, LIMIT)
@@ -126,5 +228,115 @@ mod tests {
     fn only_https_is_fetched() {
         assert!(fetch("http://example.com/a", 10, |_| {}).is_err());
         assert!(fetch("", 10, |_| {}).is_err());
+    }
+
+    fn serve_once(response: String) -> (String, std::thread::JoinHandle<String>) {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::time::Duration;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            loop {
+                match stream.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        buf.extend_from_slice(&chunk[..n]);
+                        let s = String::from_utf8_lossy(&buf);
+                        if let Some(hdr_end) = s.find("\r\n\r\n") {
+                            let content_len = s[..hdr_end]
+                                .lines()
+                                .find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("content-length")).and_then(|(_, v)| v.trim().parse::<usize>().ok()))
+                                .unwrap_or(0);
+                            if buf.len() >= hdr_end + 4 + content_len {
+                                break;
+                            }
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            let _ = stream.write_all(response.as_bytes());
+            let _ = stream.flush();
+            String::from_utf8_lossy(&buf).into_owned()
+        });
+        (format!("http://127.0.0.1:{}/topsecretpath1234567890abcdef", addr.port()), handle)
+    }
+
+    #[test]
+    fn loopback_get_handles_200_etag_and_304() {
+        let body = r#"{"ok":true}"#;
+        let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nETag: \"12\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        let (base, handle) = serve_once(resp);
+        let reply = loopback_get(&format!("{base}/state"), None).unwrap();
+        assert_eq!(reply.status, 200);
+        assert_eq!(reply.body, body);
+        assert_eq!(reply.etag.as_deref(), Some("12"));
+        let req = handle.join().unwrap();
+        assert!(req.starts_with("GET /topsecretpath1234567890abcdef/state "), "{req}");
+
+        let resp304 = "HTTP/1.1 304 Not Modified\r\nETag: \"12\"\r\nConnection: close\r\n\r\n".to_string();
+        let (base, handle) = serve_once(resp304);
+        let reply = loopback_get(&format!("{base}/state?since=12"), Some("12\"\r\nX-Injected: 1")).unwrap();
+        assert_eq!(reply.status, 304);
+        assert_eq!(reply.body, "");
+        assert_eq!(reply.etag.as_deref(), Some("12"));
+        let req = handle.join().unwrap();
+        assert!(!req.to_ascii_lowercase().contains("\r\nx-injected"), "{req}");
+        assert!(req.to_ascii_lowercase().contains("if-none-match: \"12x-injected: 1\"\r\n"), "{req}");
+    }
+
+    #[test]
+    fn loopback_post_sends_json_body() {
+        let body = r#"{"ok":true}"#;
+        let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        let (base, handle) = serve_once(resp);
+        let reply = loopback_post(&format!("{base}/answer"), r#"{"request":"r1","decision":"allow_once"}"#).unwrap();
+        assert_eq!(reply.status, 200);
+        assert_eq!(reply.body, body);
+        let req = handle.join().unwrap();
+        assert!(req.to_ascii_lowercase().contains("content-type: application/json"), "{req}");
+        assert!(req.ends_with(r#"{"request":"r1","decision":"allow_once"}"#), "{req}");
+    }
+
+    #[test]
+    fn loopback_does_not_follow_redirect_and_redacts_errors() {
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use std::time::Duration;
+        let target = TcpListener::bind("127.0.0.1:0").unwrap();
+        let target_port = target.local_addr().unwrap().port();
+        target.set_nonblocking(true).unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_bg = hits.clone();
+        let guard = std::thread::spawn(move || {
+            for _ in 0..20 {
+                if target.accept().is_ok() {
+                    hits_bg.fetch_add(1, Ordering::SeqCst);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        let redir = format!("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{target_port}/steal\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        let (base, handle) = serve_once(redir);
+        let reply = loopback_get(&format!("{base}/state"), None).unwrap();
+        let _ = handle.join();
+        let _ = guard.join();
+        assert_eq!(reply.status, 302);
+        assert_eq!(hits.load(Ordering::SeqCst), 0);
+
+        let err = loopback_get("https://evil.example.com/secretpath999", None).unwrap_err();
+        assert!(!err.contains("secretpath999"), "{err}");
+
+        let dead = TcpListener::bind("127.0.0.1:0").unwrap();
+        let dead_port = dead.local_addr().unwrap().port();
+        drop(dead);
+        let err = loopback_get(&format!("http://127.0.0.1:{dead_port}/supersecretabc/state"), None).unwrap_err();
+        assert!(!err.contains("supersecretabc"), "{err}");
     }
 }

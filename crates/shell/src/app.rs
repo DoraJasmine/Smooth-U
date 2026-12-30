@@ -40,7 +40,7 @@ use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
 use smooth_platform::{audio, badges, keyboard, keys, media, net, notify, power, stats, taskbar, tray, util, vault, wins};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -336,6 +336,10 @@ pub struct App {
     /// The files with limits of one's own.
     sources: Vec<(String, Option<os::files::Watch>)>,
     agents: [AgentsOf; Maker::ALL.len()],
+    /// Pending Kettu request IDs that have already produced a toast.
+    kettu_toasted: HashSet<String>,
+    /// Whether a Kettu bridge/snapshot read job is currently running.
+    kettu_in_flight: bool,
     /// The app whose message was clicked, and the window that was in front then.
     pub unanswered: Option<(String, isize)>,
     blinks: Blinks<(isize, u32)>,
@@ -562,6 +566,8 @@ impl App {
             used_up: HashMap::new(),
             sources: vec![],
             agents: Default::default(),
+            kettu_toasted: Default::default(),
+            kettu_in_flight: false,
             unanswered: None,
             blinks: Default::default(),
             hover: None,
@@ -1196,7 +1202,7 @@ impl App {
                     _ if self.shows(|i| i == Island::Ai) => Audience::Bar,
                     _ => Audience::Nobody,
                 };
-                jobs::limits(&self.link, &self.st.cfg.ai, by);
+                jobs::limits(&self.link, &self.st.cfg.ai, self.st.cfg.alerts.kettu_url.clone(), by);
                 self.after(Tick::Limits, if self.st.cfg.bar.zone(Island::Ai).is_some() { 60_000 } else { 600_000 });
             }
             Tick::Agents => {
@@ -2080,6 +2086,20 @@ impl App {
                     self.agents[by as usize].files = files;
                     self.agents(by, now);
                 }
+            }
+            Msg::Kettu(res) => {
+                self.kettu_in_flight = false;
+                self.kettu(res);
+            }
+            Msg::KettuAnswer(id, res) => {
+                match res {
+                    Ok(()) => self.say(tr("Approval sent"), ""),
+                    Err(e) => {
+                        self.st.kettu_answered.remove(&id);
+                        self.say(tr("Approval failed"), &e);
+                    }
+                }
+                self.after(Tick::Agents, 0);
             }
             Msg::GlassFrame(frames) => {
                 jobs::glass_frame_done();
@@ -3191,7 +3211,8 @@ impl App {
             What::Settings(page) => {
                 self.st.drafts.remove(&Field::Find);
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Words, &c.pill.words), (Field::Engine, &c.search.own), (Field::Github, &c.feeds.github)] {
+                for (f, t) in [(Field::Name, &c.general.name), (Field::Words, &c.pill.words), (Field::Engine, &c.search.own), (Field::Github, &c.feeds.github), (Field::KettuUrl, &c.alerts.kettu_url)]
+                {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 if *page == Page::General {
@@ -3422,7 +3443,7 @@ impl App {
             return;
         }
         // Agents are told about by `agents`, which knows the thread. OpenCode has more to say than it writes down.
-        if [Maker::T3, Maker::Copilot].iter().any(|m| self.st.cfg.alerts.of(*m) != Agents::Off && self.st.app_by(*m).is_some_and(|a| a.id == self.st.sender(&n))) {
+        if [Maker::T3, Maker::Copilot, Maker::Kettu].iter().any(|m| self.st.cfg.alerts.of(*m) != Agents::Off && self.st.app_by(*m).is_some_and(|a| a.id == self.st.sender(&n))) {
             return;
         }
         if self.st.cfg.alerts.codes {
@@ -3685,7 +3706,30 @@ impl App {
         if self.st.cfg.alerts.of(by) == Agents::Off {
             if of.looked.is_some() {
                 *of = Default::default();
+                if by == Maker::Kettu {
+                    self.st.kettu_source = None;
+                    self.st.kettu_rev = None;
+                    self.st.kettu_can_answer = false;
+                    self.st.kettu_links.clear();
+                    self.st.kettu_requests.clear();
+                    self.st.kettu_answered.clear();
+                    self.kettu_toasted.clear();
+                    self.kettu_in_flight = false;
+                }
                 self.agents(by, None);
+            }
+            return;
+        }
+        if by == Maker::Kettu {
+            if self.kettu_in_flight {
+                return;
+            }
+            let has_bridge = smooth_core::kettu::is_loopback_url(self.st.cfg.alerts.kettu_url.trim());
+            let at = vec![os::kettu::snapshot_stamp()];
+            if has_bridge || at != of.at || of.looked.is_none() {
+                (of.at, of.looked) = (at, Some(Instant::now()));
+                self.kettu_in_flight = true;
+                jobs::kettu(&self.link, self.st.cfg.alerts.kettu_url.clone(), self.st.kettu_rev);
             }
             return;
         }
@@ -3693,14 +3737,71 @@ impl App {
             Maker::T3 => vec![os::agents::root().and_then(|r| os::agents::stamp(&r))],
             Maker::Copilot => os::copilot::stamp(&of.files),
             Maker::OpenCode => vec![os::opencode::database().and_then(|f| os::opencode::stamp(&f))],
+            Maker::Kettu => return,
         };
         if at != of.at || of.looked.is_none_or(|t| by != Maker::T3 && t.elapsed() > AGAIN) {
             (of.at, of.looked) = (at, Some(Instant::now()));
             jobs::agents(&self.link, by);
         }
     }
+    /// Handles a reply from Kettu's bridge plugin or snapshot fallback.
+    fn kettu(&mut self, res: std::result::Result<Option<os::kettu::Reading>, String>) {
+        if self.st.cfg.alerts.of(Maker::Kettu) == Agents::Off {
+            return;
+        }
+        match res {
+            Ok(None) => {}
+            Ok(Some(reading)) => {
+                let source = reading.source;
+                let data = reading.data;
+                let was_source = self.st.kettu_source;
+                self.st.kettu_source = Some(source);
+                self.st.kettu_rev = if matches!(source, os::kettu::Source::Bridge) { Some(data.rev) } else { None };
+                self.st.kettu_can_answer = data.can_answer;
+                self.st.kettu_links = data.links.into_iter().collect();
+                let active: HashSet<&str> = data.requests.iter().map(|r| r.id.as_str()).collect();
+                self.st.kettu_answered.retain(|id| active.contains(id.as_str()));
+                self.kettu_toasted.retain(|id| active.contains(id.as_str()));
+                let new_reqs: Vec<_> = data.requests.iter().filter(|r| !self.st.kettu_answered.contains(&r.id) && self.kettu_toasted.insert(r.id.clone())).cloned().collect();
+                self.st.kettu_requests = data.requests;
+                if was_source != self.st.kettu_source {
+                    self.dirty |= topic::VIEW;
+                }
+                let list = smooth_core::agents::agents(&data.rows, Maker::Kettu);
+                let suppress_approval = self.st.kettu_can_answer && !new_reqs.is_empty();
+                self.agents_inner(Maker::Kettu, Some(list), suppress_approval);
+                if self.st.kettu_can_answer && !self.quiet() {
+                    let app = self.st.app_by(Maker::Kettu).map_or(String::new(), |a| a.id.clone());
+                    for req in new_reqs {
+                        let title = if req.title.is_empty() { Maker::Kettu.name().to_string() } else { req.title };
+                        let body = if !req.command.is_empty() {
+                            req.command
+                        } else if !req.tool.is_empty() {
+                            req.tool
+                        } else {
+                            req.kind
+                        };
+                        let t = self.say_long(&title, &body, To::KettuRequest { session: None, request: req.id });
+                        t.note.app = Maker::Kettu.name().into();
+                        t.note.aumid = app.clone();
+                    }
+                }
+            }
+            Err(_) => {
+                self.st.kettu_rev = None;
+                if self.st.kettu_source.is_some() {
+                    self.st.kettu_source = None;
+                    self.st.kettu_can_answer = false;
+                    self.dirty |= topic::VIEW;
+                }
+            }
+        }
+    }
     /// Agents have moved on. What matters most is told, unless the user is looking at it anyway.
     fn agents(&mut self, by: Maker, now: Option<Vec<Agent>>) {
+        self.agents_inner(by, now, false);
+    }
+    fn agents_inner(&mut self, by: Maker, now: Option<Vec<Agent>>, suppress_approval: bool) {
         let known = std::mem::replace(&mut self.agents[by as usize].known, now.is_some());
         let now = now.unwrap_or_default();
         let all = self.st.agents.get_or_insert_default();
@@ -3717,6 +3818,9 @@ impl App {
         }
         let mut news = smooth_core::agents::news(&was, &now);
         news.retain(|a| a.phase.wanted(self.st.cfg.alerts.of(by)));
+        if suppress_approval {
+            news.retain(|a| a.phase != Phase::Approval);
+        }
         let Some(a) = news.into_iter().max_by_key(|a| (a.phase.waits(), a.phase == Phase::Failed)).cloned() else { return };
         let app = self.st.program(&a).map_or(String::new(), |a| a.id.clone());
         let looking = match a.within[..] {
@@ -3844,11 +3948,10 @@ impl App {
         self.say_long(&title, when.trim_end(), To::Event(link));
     }
     /// Say something that somebody who has just left the desk should still find.
-    fn say_long(&mut self, title: &str, body: &str, to: To) {
-        {
-            let t = self.say_toast(title, body);
-            (t.to, t.until) = (to, t.until.map(|d| d.max(Instant::now() + Duration::from_secs(20))));
-        }
+    fn say_long(&mut self, title: &str, body: &str, to: To) -> &mut Toast {
+        let t = self.say_toast(title, body);
+        (t.to, t.until) = (to, t.until.map(|d| d.max(Instant::now() + Duration::from_secs(20))));
+        t
     }
     fn timer_done(&mut self) {
         let Some(t) = self.st.timer.take() else { return };
@@ -4024,7 +4127,14 @@ impl App {
             self.apps_at = None;
             self.refresh_apps();
         }
-        if Maker::ALL.iter().any(|m| was.alerts.of(*m) != now.alerts.of(*m)) {
+        if was.alerts.kettu_url != now.alerts.kettu_url {
+            self.st.kettu_rev = None;
+            self.st.kettu_source = None;
+            self.st.kettu_can_answer = false;
+            self.agents[Maker::Kettu as usize] = Default::default();
+            self.after(Tick::Agents, 0);
+            self.after(Tick::Limits, 0);
+        } else if Maker::ALL.iter().any(|m| was.alerts.of(*m) != now.alerts.of(*m)) {
             self.after(Tick::Agents, 0);
         }
         if was.ai != now.ai {

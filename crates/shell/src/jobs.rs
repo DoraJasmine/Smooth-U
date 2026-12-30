@@ -126,6 +126,10 @@ pub enum Msg {
     Updated(Result<(), String>),
     /// The agents of a program, if they could be read, and the files that tell about them where they are not always the same.
     Agents(Maker, Option<Vec<Agent>>, Vec<PathBuf>),
+    /// A reading from Kettu's bridge plugin or its snapshot fallback (`Ok(None)` means 304 Not Modified).
+    Kettu(Result<Option<os::kettu::Reading>, String>),
+    /// Outcome of answering a Kettu permission request (`request_id`, result).
+    KettuAnswer(String, Result<(), String>),
     /// The desktop picture of every screen, the accent colour of the main one, and blurred pictures for the glass.
     Wallpaper(Vec<(isize, Pixels)>, Option<Color>, Vec<(isize, Pixels)>),
     /// The wallpaper may have changed.
@@ -569,6 +573,10 @@ pub struct Found {
     /// GitHub Copilot has been used on this PC, and OpenCode.
     pub copilot: bool,
     pub opencode: bool,
+    /// Kettu's snapshot file is present on this PC.
+    pub kettu: bool,
+    /// Accounts Kettu knows limits for; `None` when not read or unavailable.
+    pub kettu_limits: Option<usize>,
     /// What came of asking Claude Code and Codex.
     pub asked: [Outcome; 2],
 }
@@ -580,15 +588,27 @@ pub fn agents(link: &Link, by: Maker) {
             Maker::T3 => (os::agents::root().and_then(|r| os::agents::read(&r)).map(|r| smooth_core::agents::agents(&r, by)), vec![]),
             Maker::OpenCode => (os::opencode::database().and_then(|f| os::opencode::read(&f)).map(|r| smooth_core::agents::agents(&r, by)), vec![]),
             Maker::Copilot => os::copilot::root().map(|r| os::copilot::read(&r)).map_or((None, vec![]), |(all, files)| (Some(all), files)),
+            Maker::Kettu => return,
         };
         link.send(Msg::Agents(by, all, files));
     });
 }
+pub fn kettu(link: &Link, url: String, prev_rev: Option<u64>) {
+    let link = link.clone();
+    thread("kettu", move || link.send(Msg::Kettu(os::kettu::read(&url, prev_rev))));
+}
+pub fn kettu_answer(link: &Link, url: String, request_id: String, allow: bool) {
+    let link = link.clone();
+    thread("kettu-answer", move || {
+        let res = os::kettu::answer(&url, &request_id, allow);
+        link.send(Msg::KettuAnswer(request_id, res));
+    });
+}
 /// Tells the limits, and asks the programs themselves if what they left is old and somebody would see the answer.
-pub fn limits(link: &Link, cfg: &Ai, by: Audience) {
+pub fn limits(link: &Link, cfg: &Ai, kettu_url: String, by: Audience) {
     let (link, cfg) = (link.clone(), cfg.clone());
     thread("limits", move || {
-        let Some((all, found)) = read_limits(&cfg) else { return };
+        let Some((all, found)) = read_limits(&cfg, &kettu_url) else { return };
         let seen = |id: &str| all.iter().find(|p| p.id == id).map(|p| p.seen);
         let asks = [(Who::Claude, cfg.claude && cfg.ask_claude, seen("claude")), (Who::Codex, cfg.codex && cfg.ask_codex, seen("codex"))];
         // Nobody waits for the answers.
@@ -607,7 +627,7 @@ pub fn limits(link: &Link, cfg: &Ai, by: Audience) {
     });
 }
 /// Reads the limits the tools left on this computer, and whatever else the settings name. `None` if somebody signed in meanwhile.
-fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
+fn read_limits(cfg: &Ai, kettu_url: &str) -> Option<(Vec<Plan>, Found)> {
     let app = claude_app_file();
     let claude = app.is_some();
     let mut all = vec![];
@@ -637,6 +657,7 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
     let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
     t3.retain(|p| p.seen > newest - 86400);
     let orca = orca_file().map(|f| if cfg.orca { orca(f) } else { vec![] });
+    let kettu_plans = cfg.kettu.then(|| os::kettu::read_limits(kettu_url)).flatten();
     let mut found = Found {
         codex_since,
         t3: files.map(|_| t3.len()),
@@ -645,10 +666,13 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
         own: vec![],
         copilot: os::copilot::root().is_some(),
         opencode: os::opencode::database().is_some(),
+        kettu: os::kettu::installed(),
+        kettu_limits: kettu_plans.as_ref().map(Vec::len),
         asked: [Who::Claude, Who::Codex].map(|w| ask::known(w).1),
     };
     all.extend(t3);
     all.extend(orca.into_iter().flatten());
+    all.extend(kettu_plans.into_iter().flatten());
     for s in &cfg.sources {
         let own = match s.starts_with("https://") {
             true => usage::own(&fetched(s), s, os::util::now()),

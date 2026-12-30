@@ -658,11 +658,13 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.agents",
             "alerts.copilot",
             "alerts.opencode",
+            "alerts.kettu",
+            "alerts.kettu_url",
             "alerts.shots",
             "alerts.downloads",
         ],
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
-        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
+        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.kettu", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
         Page::About => &["general.updates"],
@@ -1409,6 +1411,21 @@ fn alerts(l: &mut List) {
             picks!(cfg.alerts.opencode, alerts.opencode; tr("Off") => Agents::Off, tr("When needed") => Agents::Needed, tr("Also when done") => Agents::All),
         );
     }
+    if st.found.kettu || cfg.alerts.kettu != Agents::Off || !cfg.alerts.kettu_url.is_empty() {
+        l.section("Kettu");
+        let status = match st.kettu_source {
+            Some(smooth_platform::kettu::Source::Bridge) => tr("Connected to Kettu plugin"),
+            Some(smooth_platform::kettu::Source::Snapshot) => tr("Using Kettu snapshot"),
+            None if cfg.alerts.kettu_url.is_empty() => tr("Paste the address from Kettu's Smooth U Bridge plugin"),
+            None => tr("Not connected"),
+        };
+        l.pick(
+            tr("Agents"),
+            if st.kettu_source.is_some() { status } else { tr("The pill tells, a click opens the thread") },
+            picks!(cfg.alerts.kettu, alerts.kettu; tr("Off") => Agents::Off, tr("When needed") => Agents::Needed, tr("Also when done") => Agents::All),
+        );
+        l.field(tr("Bridge address"), status, Field::KettuUrl, "http://127.0.0.1:…");
+    }
     l.section(tr("From other programs"));
     for id in &cfg.alerts.muted {
         let k = id.clone();
@@ -1500,6 +1517,13 @@ fn ai(l: &mut List) {
             _ => tr("Nothing is read").into(),
         };
         l.toggle("Orca", &sub, cfg.ai.orca, |c| c.ai.orca ^= true);
+    }
+    if cfg.ai.kettu || st.found.kettu_limits.is_some() {
+        let sub = match st.found.kettu_limits {
+            Some(n) if cfg.ai.kettu => format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits")),
+            _ => tr("Nothing is read").into(),
+        };
+        l.toggle("Kettu", &sub, cfg.ai.kettu, |c| c.ai.kettu ^= true);
     }
     let (now, sub) = match (cfg.ai.claude, st.claude_ready, st.found.claude) {
         (true, true, _) => (Claude::Code, tr("Connected: limits update while you use it")),

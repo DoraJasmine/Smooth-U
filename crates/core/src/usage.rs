@@ -11,6 +11,11 @@ pub use asked::{claude_report, codex_report, Report};
 pub use money::Money;
 pub use orca::orca;
 
+/// Plan limits reported by the Kettu companion bridge.
+pub fn kettu(json: &str) -> Vec<Plan> {
+    crate::kettu::parse_limits(json)
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Window {
     /// What is limited, when it is not simply everything: a model, a feature.

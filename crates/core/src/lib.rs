@@ -24,6 +24,7 @@ pub mod hush;
 pub mod i18n;
 pub mod ics;
 pub mod jumps;
+pub mod kettu;
 pub mod keyboard;
 pub mod knob;
 pub mod layout;

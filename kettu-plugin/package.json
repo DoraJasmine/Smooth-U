@@ -1,0 +1,14 @@
+{
+  "name": "smooth-u-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Kettu companion plugin that exposes a local loopback BridgeState v1 feed and optional permission approval relay for Smooth U.",
+  "scripts": {
+    "test": "node --test test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

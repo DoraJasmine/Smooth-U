@@ -214,6 +214,8 @@ pub enum Field {
     Calendar,
     /// A file or address with limits.
     Limits,
+    /// Loopback URL of Kettu's Smooth U Bridge plugin.
+    KettuUrl,
     Name,
     /// What the pill says at rest.
     Words,
@@ -376,6 +378,8 @@ pub enum Act {
     NoteOpen(u32),
     /// Show a thread of T3 Code.
     Agent(String),
+    /// Answer a pending Kettu permission request (`allow_once` when true, `deny` when false).
+    KettuAnswer(String, bool),
     NoteDismiss(u32),
     NotesDismiss(Vec<u32>),
     /// Show all notifications of a sender, or only the newest again.
@@ -546,6 +550,11 @@ pub enum To {
     Flash,
     /// A thread of T3 Code.
     Thread(String),
+    /// A pending permission request from Kettu's bridge plugin.
+    KettuRequest {
+        session: Option<String>,
+        request: String,
+    },
     /// A file that was downloaded.
     File(String),
     Update,
@@ -771,6 +780,13 @@ pub struct State {
     pub pending_toasts: VecDeque<Toast>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
+    /// Kettu bridge / snapshot metadata and pending approval requests.
+    pub kettu_source: Option<os::kettu::Source>,
+    pub kettu_rev: Option<u64>,
+    pub kettu_can_answer: bool,
+    pub kettu_links: HashMap<String, smooth_core::kettu::SessionLink>,
+    pub kettu_requests: Vec<smooth_core::kettu::PendingRequest>,
+    pub kettu_answered: HashSet<String>,
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
@@ -946,6 +962,12 @@ impl State {
             progress: Default::default(),
             numbers: Default::default(),
             agents: None,
+            kettu_source: None,
+            kettu_rev: None,
+            kettu_can_answer: false,
+            kettu_links: Default::default(),
+            kettu_requests: vec![],
+            kettu_answered: Default::default(),
             tasks: vec![],
             jumps: vec![],
             in_tray: false,
@@ -1129,7 +1151,7 @@ impl State {
     }
     /// Whether dots stand for what is typed here.
     pub fn masked(&self, f: Field) -> bool {
-        f == Field::WifiPassword && !self.wifi_show
+        (f == Field::WifiPassword && !self.wifi_show) || f == Field::KettuUrl
     }
     /// The time at `secs` as the bar shows it.
     pub fn bar_clock(&self, secs: i64) -> String {

@@ -1053,9 +1053,12 @@ pub struct Alerts {
     pub seconds: u32,
     /// Those of T3 Code.
     pub agents: Agents,
-    /// The sessions of GitHub Copilot, and those of OpenCode.
+    /// The sessions of GitHub Copilot, OpenCode, and Kettu.
     pub copilot: Agents,
     pub opencode: Agents,
+    pub kettu: Agents,
+    /// Loopback URL for Kettu's Smooth U Bridge companion plugin.
+    pub kettu_url: String,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
     /// So do files that were downloaded.
@@ -1099,6 +1102,8 @@ pub struct Ai {
     pub ask_codex: bool,
     /// Read what Orca writes down.
     pub orca: bool,
+    /// Read cached limits from Kettu's Smooth U Bridge companion plugin.
+    pub kettu: bool,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
     pub number: Number,
@@ -1418,6 +1423,7 @@ impl Alerts {
             Maker::T3 => self.agents,
             Maker::Copilot => self.copilot,
             Maker::OpenCode => self.opencode,
+            Maker::Kettu => self.kettu,
         }
     }
     pub fn any_agents(&self) -> bool {
@@ -1441,6 +1447,8 @@ impl Default for Alerts {
             agents: Agents::Off,
             copilot: Agents::Off,
             opencode: Agents::Off,
+            kettu: Agents::Off,
+            kettu_url: String::new(),
             shots: true,
             downloads: false,
             muted: vec![],
@@ -1468,6 +1476,7 @@ impl Default for Ai {
             ask_claude: false,
             ask_codex: false,
             orca: false,
+            kettu: true,
             sources: vec![],
             number: Number::Fullest,
             both: false,
