@@ -96,6 +96,12 @@ pub enum Ev {
     Drop(isize, crate::drop::Load, (i32, i32), Vec<String>, Vec<Vec<u8>>, Option<String>),
     /// A screen reader or another tool wants something from the place with this number.
     Ask(isize, usize, crate::uia::Ask),
+    /// A top-level window was asked to close (`WM_CLOSE`).
+    WindowClose(isize),
+    /// A top-level window moved to `(x, y)` in desktop pixels (`WM_MOVE` / `WM_EXITSIZEMOVE`).
+    WindowMoved(isize, i32, i32),
+    /// A top-level window's monitor DPI changed (`WM_DPICHANGED`): window, new DPI, suggested `(x, y, w, h)`.
+    WindowDpi(isize, u32, (i32, i32, i32, i32)),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,7 +161,11 @@ pub const STRIP: u32 = WM_APP + 2;
 
 fn queue(q: &mut VecDeque<Ev>, e: Ev) {
     match (&e, q.back_mut()) {
-        (Ev::Move(a, ..), Some(Ev::Move(b, ..))) | (Ev::Touch(a, Touch::Move, ..), Some(Ev::Touch(b, Touch::Move, ..))) if a == b => {
+        (Ev::Move(a, ..), Some(Ev::Move(b, ..)))
+        | (Ev::Touch(a, Touch::Move, ..), Some(Ev::Touch(b, Touch::Move, ..)))
+        | (Ev::WindowMoved(a, ..), Some(Ev::WindowMoved(b, ..)))
+            if a == b =>
+        {
             q.pop_back();
         }
         // Painted once for all the small steps that have come together, but turning back is a step of its own.
@@ -204,7 +214,11 @@ fn call_message() -> u32 {
     unsafe { RegisterWindowMessageW(w!("SmoothShellCall")) }
 }
 
-unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+fn rect_tuple(r: RECT) -> (i32, i32, i32, i32) {
+    (r.left, r.top, r.right - r.left, r.bottom - r.top)
+}
+
+unsafe fn handle_common_input(h: HWND, m: u32, w: WPARAM, l: LPARAM, overlay: bool) -> Option<LRESULT> {
     unsafe {
         let me = id(h);
         let (x, y) = ((l.0 & 0xffff) as i16 as i32, (l.0 >> 16 & 0xffff) as i16 as i32);
@@ -213,10 +227,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             let _ = ClientToScreen(h, &mut p);
             (p.x, p.y)
         };
-        let [shell, explorer, call] = IDS.get();
         match m {
             WM_MOUSEMOVE => {
-                let_click_take_front(h);
+                if overlay {
+                    let_click_take_front(h);
+                }
                 if WATCHED.replace(me) != me {
                     let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
                     let _ = TrackMouseEvent(&mut t);
@@ -261,41 +276,18 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 if let Ok(c) = LoadCursorW(None, if TEXT_CURSOR.get() { IDC_IBEAM } else { IDC_ARROW }) {
                     SetCursor(Some(c));
                 }
-                return LRESULT(1);
+                return Some(LRESULT(1));
             }
-            WM_MOUSEACTIVATE => return LRESULT(if takes_front(h) { MA_ACTIVATE } else { MA_NOACTIVATE } as isize),
-            // Answered here, a finger does not come back as a mouse that stays where it was lifted.
-            WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP if finger(w) => {
-                let flags = (w.0 >> 16) as u32;
-                // Any other finger only rests there.
-                if flags & POINTER_MESSAGE_FLAG_PRIMARY != 0 {
-                    let what = match m {
-                        _ if flags & POINTER_MESSAGE_FLAG_CANCELED != 0 => Touch::Lost,
-                        WM_POINTERDOWN => Touch::Down,
-                        WM_POINTERUP => Touch::Up,
-                        _ => Touch::Move,
-                    };
-                    // These are pixels of the desktop already.
-                    push(Ev::Touch(me, what, x, y));
-                }
-            }
-            WM_POINTERCAPTURECHANGED if finger(w) => push(Ev::Touch(me, Touch::Lost, 0, 0)),
-            WM_POINTERACTIVATE => return LRESULT(PA_NOACTIVATE as isize),
-            WM_KEYDOWN | WM_SYSKEYDOWN => {
+            WM_KEYDOWN => {
                 // Keys consumed by an input method arrive as VK_PROCESSKEY; do not fire shell shortcuts for them.
                 if w.0 as u16 != VK_PROCESSKEY.0 {
                     push(Ev::Key(w.0 as u16));
                 }
-                // Alt+F4 must reach nobody, F10 must not open a menu.
-                if m == WM_KEYDOWN {
-                    return LRESULT(0);
-                }
             }
-            WM_SYSCOMMAND | WM_CLOSE => return LRESULT(0),
             WM_IME_SETCONTEXT => {
                 // We draw the composition string inline; keep only the candidate list window.
                 let flags = l.0 & !(ISC_SHOWUICOMPOSITIONWINDOW as isize);
-                return DefWindowProcW(h, m, w, LPARAM(flags));
+                return Some(DefWindowProcW(h, m, w, LPARAM(flags)));
             }
             WM_IME_STARTCOMPOSITION => {}
             WM_IME_COMPOSITION => {
@@ -334,8 +326,49 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             WM_ACTIVATE => {
                 push(Ev::Active(me, w.0 & 0xffff != WA_INACTIVE as usize));
                 // This is what gives the window the keyboard.
-                return DefWindowProcW(h, m, w, l);
+                return Some(DefWindowProcW(h, m, w, l));
             }
+            _ => return None,
+        }
+        Some(LRESULT(0))
+    }
+}
+
+unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        if let Some(res) = handle_common_input(h, m, w, l, true) {
+            return res;
+        }
+        let me = id(h);
+        let (x, y) = ((l.0 & 0xffff) as i16 as i32, (l.0 >> 16 & 0xffff) as i16 as i32);
+        let [shell, explorer, call] = IDS.get();
+        match m {
+            WM_MOUSEACTIVATE => return LRESULT(if takes_front(h) { MA_ACTIVATE } else { MA_NOACTIVATE } as isize),
+            // Answered here, a finger does not come back as a mouse that stays where it was lifted.
+            WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP if finger(w) => {
+                let flags = (w.0 >> 16) as u32;
+                // Any other finger only rests there.
+                if flags & POINTER_MESSAGE_FLAG_PRIMARY != 0 {
+                    let what = match m {
+                        _ if flags & POINTER_MESSAGE_FLAG_CANCELED != 0 => Touch::Lost,
+                        WM_POINTERDOWN => Touch::Down,
+                        WM_POINTERUP => Touch::Up,
+                        _ => Touch::Move,
+                    };
+                    // These are pixels of the desktop already.
+                    push(Ev::Touch(me, what, x, y));
+                }
+            }
+            WM_POINTERCAPTURECHANGED if finger(w) => push(Ev::Touch(me, Touch::Lost, 0, 0)),
+            WM_POINTERACTIVATE => return LRESULT(PA_NOACTIVATE as isize),
+            WM_SYSKEYDOWN => {
+                // Keys consumed by an input method arrive as VK_PROCESSKEY; do not fire shell shortcuts for them.
+                if w.0 as u16 != VK_PROCESSKEY.0 {
+                    push(Ev::Key(w.0 as u16));
+                }
+                // Alt+F4 must reach nobody, F10 must not open a menu.
+            }
+            WM_SYSCOMMAND | WM_CLOSE => return LRESULT(0),
             WM_CLIPBOARDUPDATE => push(Ev::Clipboard),
             WM_SETTINGCHANGE => {
                 LINES.set(None);
@@ -393,8 +426,52 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     }
 }
 
+unsafe extern "system" fn settings_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        if let Some(res) = handle_common_input(h, m, w, l, false) {
+            return res;
+        }
+        let me = id(h);
+        match m {
+            WM_CLOSE => {
+                push(Ev::WindowClose(me));
+                LRESULT(0)
+            }
+            WM_SYSCOMMAND => DefWindowProcW(h, m, w, l),
+            WM_MOUSEACTIVATE => LRESULT(MA_ACTIVATE as isize),
+            WM_MOVE | WM_EXITSIZEMOVE => {
+                if !IsIconic(h).as_bool() {
+                    let mut r = RECT::default();
+                    if GetWindowRect(h, &mut r).is_ok() {
+                        push(Ev::WindowMoved(me, r.left, r.top));
+                    }
+                }
+                LRESULT(0)
+            }
+            WM_DPICHANGED => {
+                let dpi = (w.0 & 0xffff) as u32;
+                if let Some(suggested) = (l.0 as *const RECT).as_ref() {
+                    push(Ev::WindowDpi(me, dpi, rect_tuple(*suggested)));
+                }
+                LRESULT(0)
+            }
+            WM_SYSKEYDOWN => {
+                if w.0 as u16 == VK_F4.0 {
+                    return DefWindowProcW(h, m, w, l);
+                }
+                if w.0 as u16 != VK_PROCESSKEY.0 {
+                    push(Ev::Key(w.0 as u16));
+                }
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(h, m, w, l),
+        }
+    }
+}
+
 pub const CLASS: PCWSTR = w!("SmoothShell");
 const HOST: PCWSTR = w!("SmoothShellHost");
+const SETTINGS_CLASS: PCWSTR = w!("SmoothSettings");
 /// GUID_ENERGY_SAVER_STATUS of winnt.h: off, on, or on and strict.
 const ENERGY_SAVER: GUID = GUID::from_u128(0x550e8400_e29b_41d4_a716_446655440000);
 
@@ -407,6 +484,19 @@ pub fn register() -> Result<()> {
             if RegisterClassW(&wc) == 0 {
                 return Err(Error::from_thread());
             }
+        }
+        let icon = LoadIconW(Some(hi.into()), PCWSTR(1 as _)).ok().or_else(|| LoadIconW(None, IDI_APPLICATION).ok()).unwrap_or_default();
+        let swc = WNDCLASSW {
+            style: CS_DBLCLKS,
+            lpfnWndProc: Some(settings_proc),
+            hInstance: hi.into(),
+            hIcon: icon,
+            lpszClassName: SETTINGS_CLASS,
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            ..Default::default()
+        };
+        if RegisterClassW(&swc) == 0 {
+            return Err(Error::from_thread());
         }
         Ok(())
     }
@@ -516,6 +606,70 @@ pub fn bind_host(show: isize, renew: bool) -> bool {
         let _ = set(BOOL(0));
     }
     set(BOOL(1)).is_ok()
+}
+
+/// A standalone top-level borderless rounded glass window for Settings.
+#[allow(dead_code)]
+pub fn settings_window(title: &str, x: i32, y: i32, w: i32, h: i32, dark: bool) -> Result<(isize, bool)> {
+    use windows::Win32::Graphics::Dwm::*;
+    use windows::Win32::UI::Controls::MARGINS;
+    unsafe {
+        let hi = GetModuleHandleW(None)?;
+        let h = CreateWindowExW(
+            WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW,
+            SETTINGS_CLASS,
+            &HSTRING::from(title),
+            WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU,
+            x,
+            y,
+            w,
+            h,
+            None,
+            None,
+            Some(hi.into()),
+            None,
+        )?;
+        let margins = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
+        let _ = DwmExtendFrameIntoClientArea(h, &margins);
+        let corner = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &corner as *const _ as _, size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32);
+        set_dark_frame(id(h), dark);
+        let host = bind_host(id(h), false);
+        Ok((id(h), host))
+    }
+}
+
+#[allow(dead_code)]
+pub fn set_dark_frame(h: isize, dark: bool) {
+    use windows::Win32::Graphics::Dwm::*;
+    let on = BOOL::from(dark);
+    unsafe {
+        let _ = DwmSetWindowAttribute(hwnd(h), DWMWA_USE_IMMERSIVE_DARK_MODE, &on as *const _ as _, size_of::<BOOL>() as u32);
+    }
+}
+
+#[allow(dead_code)]
+pub fn start_drag(h: isize) {
+    unsafe {
+        let _ = ReleaseCapture();
+        let _ = SendMessageW(hwnd(h), WM_NCLBUTTONDOWN, Some(WPARAM(HTCAPTION as usize)), Some(LPARAM(0)));
+    }
+}
+
+#[allow(dead_code)]
+pub fn minimize(h: isize) {
+    unsafe {
+        let _ = ShowWindow(hwnd(h), SW_MINIMIZE);
+    }
+}
+
+#[allow(dead_code)]
+pub fn restore_and_focus(h: isize) {
+    unsafe {
+        let w = hwnd(h);
+        let _ = ShowWindow(w, if IsIconic(w).as_bool() { SW_RESTORE } else { SW_SHOW });
+        let _ = SetForegroundWindow(w);
+    }
 }
 
 /// A pair of windows for one screen: one covering it that shows things and lets every click through,
@@ -815,5 +969,24 @@ mod tests {
     fn a_notch_scrolls_as_far_as_windows_says() {
         let notch = |lines| Wheel { delta: -120, fine: false }.distance(lines, 500.0);
         assert_eq!((notch(0), notch(3), notch(6), notch(u32::MAX)), (0.0, 92.0, 184.0, 500.0));
+    }
+    #[test]
+    fn settings_window_events_and_rect_conversion() {
+        assert_eq!(rect_tuple(RECT { left: 120, top: 80, right: 1080, bottom: 720 }), (120, 80, 960, 640));
+        assert_eq!(rect_tuple(RECT { left: -1920, top: 100, right: -960, bottom: 740 }), (-1920, 100, 960, 640));
+
+        let mut q = VecDeque::new();
+        queue(&mut q, Ev::WindowMoved(42, 10, 20));
+        queue(&mut q, Ev::WindowMoved(42, 30, 40));
+        queue(&mut q, Ev::WindowDpi(42, 144, (100, 200, 960, 640)));
+        queue(&mut q, Ev::WindowClose(42));
+        assert_eq!(
+            q.into_iter().collect::<Vec<_>>(),
+            vec![
+                Ev::WindowMoved(42, 30, 40),
+                Ev::WindowDpi(42, 144, (100, 200, 960, 640)),
+                Ev::WindowClose(42),
+            ]
+        );
     }
 }

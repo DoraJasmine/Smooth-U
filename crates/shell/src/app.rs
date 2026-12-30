@@ -1444,6 +1444,7 @@ impl App {
             Ev::Drop(h, load, at, files, pictures, text) => self.dropped(h, load, at, files, pictures, text),
             Ev::Drag(h, load, at) => self.dragged(h, load, at),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
+            Ev::WindowClose(_) | Ev::WindowMoved(..) | Ev::WindowDpi(..) => {}
             e => self.input(e),
         }
     }
