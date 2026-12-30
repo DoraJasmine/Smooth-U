@@ -1312,7 +1312,6 @@ impl App {
                         self.close_settings_menu();
                     }
                     if eff.clear_field {
-                        self.commit_field();
                         self.set_field(None);
                     }
                     return;
@@ -2446,13 +2445,9 @@ impl App {
         let all = util::monitors();
         let target = all.iter().find(|m| m.id == w.monitor).or_else(|| self.screens.first().map(|s| &s.m)).or_else(|| all.first());
         let Some(m) = target else { return };
-        let px_size = ((w.ctx.w * w.scale).round() as i32, (w.ctx.h * w.scale).round() as i32);
-        let clamped = crate::settings_window::initial_pos(Some(w.pos), px_size, m);
-        if clamped != w.pos || m.id != w.monitor {
-            win::place(w.hwnd, clamped.0, clamped.1, px_size.0, px_size.1);
-            w.moved(clamped.0, clamped.1);
-            self.settings_pos = Some(w.pos);
-        }
+        let _ = w.sync_monitor(&self.st, self.motion, m);
+        self.settings_pos = Some(w.pos);
+        self.dirty |= topic::VIEW;
     }
 
     /// The words that go with what is playing, as far as they are known. Who skips through a list wants none of them, so
@@ -3026,7 +3021,6 @@ impl App {
     }
     pub fn open_settings(&mut self, page: Page, monitor: Option<isize>) {
         if self.panel().is_none() || self.st.field.is_some_and(is_settings_field) {
-            self.commit_field();
             self.set_field(None);
         }
         self.settings_menu = None;
@@ -3076,7 +3070,6 @@ impl App {
             self.show_focus(None);
         }
         if self.panel().is_none() || self.st.field.is_some_and(is_settings_field) {
-            self.commit_field();
             self.set_field(None);
         }
         self.try_wheel();
@@ -3391,7 +3384,6 @@ impl App {
             _ => {}
         }
         if self.settings_win.is_none() || !self.st.field.is_some_and(is_settings_field) || (self.st.field == Some(Field::Town) && matches!(p.what, What::Weather)) {
-            self.commit_field();
             self.set_field(None);
         }
         self.st.start_folder = None;
@@ -4576,27 +4568,6 @@ fn settings_active_effect(active: bool, field: Option<Field>, overlay_open: bool
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MenuTarget {
-    Settings,
-    Overlay,
-}
-
-pub(crate) fn route_menu_action(
-    slot: Slot,
-    settings_open: bool,
-    overlay_in_middle: bool,
-    hover_on_settings: bool,
-    foreground_is_settings: bool,
-    from_settings_menu: bool,
-) -> MenuTarget {
-    if from_settings_menu || (slot == Slot::Sheet && settings_open && (!overlay_in_middle || hover_on_settings || foreground_is_settings)) {
-        MenuTarget::Settings
-    } else {
-        MenuTarget::Overlay
-    }
-}
-
 pub(super) fn scroll_try_here(settings_page: Option<Page>, settings_hwnd: Option<isize>, hover: Option<(isize, Slot, Option<Place>)>) -> bool {
     settings_page == Some(Page::Scroll) && settings_hwnd.is_some_and(|h| matches!(hover, Some((w, Slot::Sheet, _)) if w == h))
 }
@@ -4813,15 +4784,26 @@ mod tests {
     }
 
     #[test]
-    fn settings_menu_and_close_routing() {
-        assert_eq!(route_menu_action(Slot::Sheet, true, false, false, false, false), MenuTarget::Settings);
-        assert_eq!(route_menu_action(Slot::Sheet, false, false, false, false, false), MenuTarget::Overlay);
-        assert_eq!(route_menu_action(Slot::Sheet, true, true, false, false, false), MenuTarget::Overlay);
-        assert_eq!(route_menu_action(Slot::Sheet, true, true, true, false, false), MenuTarget::Settings);
-        assert_eq!(route_menu_action(Slot::Sheet, true, true, false, true, false), MenuTarget::Settings);
-        assert_eq!(route_menu_action(Slot::Pop, true, false, false, true, false), MenuTarget::Overlay);
-        assert_eq!(route_menu_action(Slot::Bar(Island::Apps), true, false, false, true, false), MenuTarget::Overlay);
-        assert_eq!(route_menu_action(Slot::Menu, true, false, false, false, true), MenuTarget::Settings);
+    fn settings_deactivate_then_close_commits_field_at_most_once() {
+        let clear_if = |field: &mut Option<Field>, commits: &mut usize, overlay_open: bool| {
+            if settings_active_effect(false, *field, overlay_open).clear_field && field.take().is_some() {
+                *commits += 1;
+            }
+        };
+        let mut field = Some(Field::KettuUrl);
+        let mut commits = 0usize;
+        // Deactivating Settings commits the active settings field once.
+        clear_if(&mut field, &mut commits, false);
+        assert_eq!((field, commits), (None, 1));
+        // Closing Settings immediately afterward does not commit a second time.
+        clear_if(&mut field, &mut commits, false);
+        assert_eq!((field, commits), (None, 1));
+
+        // An overlay field (e.g. Start search) is untouched when Settings deactivates or closes.
+        field = Some(Field::Search);
+        commits = 0;
+        clear_if(&mut field, &mut commits, true);
+        assert_eq!((field, commits), (Some(Field::Search), 0));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Doing what was asked for.
-use crate::app::{route_menu_action, App, MenuTarget, Tick};
+use crate::app::{App, Tick};
 use crate::jobs;
-use crate::overlay::{floats, grows_from, in_the_middle, Slot};
+use crate::overlay::{floats, grows_from, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
@@ -29,6 +29,21 @@ pub struct At {
     pub from: Rect,
     pub x: f32,
     pub y: f32,
+    pub settings: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ActionTarget {
+    Settings,
+    Overlay,
+}
+
+fn action_target(at: At) -> ActionTarget {
+    if at.settings {
+        ActionTarget::Settings
+    } else {
+        ActionTarget::Overlay
+    }
 }
 
 /// Open an address, a file or a program, or what stands in for it. Takes a while, so call it on its own thread.
@@ -102,20 +117,13 @@ impl App {
     pub fn act(&mut self, a: Act, at: At) {
         // A menu is gone once something was chosen from it.
         let chosen = at.slot == Slot::Menu;
-        let settings_chosen = chosen && self.settings_menu.is_some() && (self.shown.menu.is_none() || self.settings_hwnd().is_some_and(|h| wins::foreground() == h));
+        let settings_target = action_target(at) == ActionTarget::Settings;
+        let settings_chosen = chosen && settings_target;
         if settings_chosen {
             self.close_settings_menu();
         } else if chosen {
             self.close_menu();
         }
-        let settings_target = route_menu_action(
-            at.slot,
-            self.settings_win.is_some(),
-            self.panel().is_some_and(in_the_middle),
-            self.settings_hwnd().is_some_and(|h| self.hover.is_some_and(|(w, _, _)| w == h)),
-            self.settings_hwnd().is_some_and(|h| wins::foreground() == h),
-            settings_chosen,
-        ) == MenuTarget::Settings;
         let done = chosen && !settings_chosen && brings_nothing(&a);
         match a {
             Act::None | Act::Slide(_) => {}
@@ -1314,4 +1322,16 @@ fn notifications_reuse_the_original_tray_process() {
     assert_eq!(tray_sender(None, [(2, origin), (3, other)].into_iter()), None);
     assert_eq!(tray_sender(None, [(2, origin)].into_iter()), Some(2));
     assert_eq!(tray_sender(Some(origin), std::iter::empty()), None);
+}
+
+#[test]
+fn sheet_action_from_overlay_routes_to_overlay_even_when_settings_is_open() {
+    let at = |slot, settings| At { monitor: 1, slot, from: rect(0.0, 0.0, 400.0, 400.0), x: 200.0, y: 200.0, settings };
+    // StartFolder lives in Overlay's Slot::Sheet (`settings: false`) and must never route to SettingsWindow.
+    assert_eq!(action_target(at(Slot::Sheet, false)), ActionTarget::Overlay);
+    assert_eq!(action_target(at(Slot::Sheet, true)), ActionTarget::Settings);
+    assert_eq!(action_target(at(Slot::Menu, false)), ActionTarget::Overlay);
+    assert_eq!(action_target(at(Slot::Menu, true)), ActionTarget::Settings);
+    assert_eq!(action_target(at(Slot::Pop, false)), ActionTarget::Overlay);
+    assert_eq!(action_target(at(Slot::Bar(Island::Apps), false)), ActionTarget::Overlay);
 }

@@ -451,9 +451,17 @@ unsafe extern "system" fn settings_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -
             WM_DPICHANGED => {
                 let dpi = (w.0 & 0xffff) as u32;
                 if let Some(suggested) = (l.0 as *const RECT).as_ref() {
-                    push(Ev::WindowDpi(me, dpi, rect_tuple(*suggested)));
+                    let r = *suggested;
+                    let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                    push(Ev::WindowDpi(me, dpi, rect_tuple(r)));
                 }
                 LRESULT(0)
+            }
+            WM_GETOBJECT => {
+                if let Some(r) = crate::uia::answer(h, w, l) {
+                    return r;
+                }
+                DefWindowProcW(h, m, w, l)
             }
             WM_SYSKEYDOWN => {
                 if w.0 as u16 == VK_F4.0 {
@@ -663,7 +671,8 @@ pub fn restore_and_focus(h: isize) {
     unsafe {
         let w = hwnd(h);
         let _ = ShowWindow(w, if IsIconic(w).as_bool() { SW_RESTORE } else { SW_SHOW });
-        let _ = SetForegroundWindow(w);
+        smooth_platform::util::foreground(w);
+        let _ = SetFocus(Some(w));
     }
 }
 

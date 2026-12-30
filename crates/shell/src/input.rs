@@ -1195,7 +1195,7 @@ impl App {
                 if pin.is_some() && !matches!(&spot.act, Act::StartTile(t) if Some(t) == pin.as_ref()) {
                     return;
                 }
-                let at = At { monitor, slot, from, x, y };
+                let at = At { monitor, slot, from, x, y, settings: matches!(host, Host::Settings) };
                 match button {
                     Button::Left => {
                         let opens = matches!(host, Host::Screen(_)) && matches!(spot.act, Act::Toggle(_));
@@ -2075,12 +2075,12 @@ impl App {
     pub fn keyboard(&self) -> At {
         if self.settings_active() {
             if let Some(w) = &self.settings_win {
-                return At { monitor: w.monitor, slot: Slot::Sheet, from: Rect::default(), x: 0.0, y: 0.0 };
+                return At { monitor: w.monitor, slot: Slot::Sheet, from: Rect::default(), x: 0.0, y: 0.0, settings: true };
             }
         }
         let monitor = self.shown.panel.as_ref().map_or(self.st.monitor, |p| p.monitor);
         let r = self.screens.iter().find(|s| s.m.id == monitor).map(|s| s.anchor(&self.st)).unwrap_or_default();
-        At { monitor, slot: Slot::Pop, from: r, x: r.cx(), y: r.y }
+        At { monitor, slot: Slot::Pop, from: r, x: r.cx(), y: r.y, settings: false }
     }
     /// The surface that has the keyboard.
     pub fn front(&self) -> Option<(usize, Slot)> {
@@ -2201,7 +2201,7 @@ impl App {
             return self.go_to_letter(monitor, l, true);
         }
         let (x, y) = if matches!(act, Act::Tray(_) | Act::TrayMenu(_)) { r.center_point() } else { self.below(slot, r) };
-        self.act(act, At { monitor, slot, from: r, x, y });
+        self.act(act, At { monitor, slot, from: r, x, y, settings: matches!(host, Host::Settings) });
     }
     /// Arrow keys on a slider change it.
     fn nudge(&mut self, by: f32) -> bool {
@@ -2349,7 +2349,7 @@ impl App {
             }
             Key::App(n, new) => {
                 // Counted along the bar of the main screen, whatever the others show.
-                let at = At { monitor: self.st.main, ..self.keyboard() };
+                let at = At { monitor: self.st.main, settings: false, ..self.keyboard() };
                 if let Some(id) = self.st.apps_on(at.monitor).get(n).map(|t| t.id.clone()) {
                     self.act(if new { Act::NewWindow(id) } else { Act::App(id) }, at);
                 }
@@ -2819,7 +2819,7 @@ impl App {
             }
             _ => {
                 let (x, y) = self.below(slot, r);
-                self.act(s.act, At { monitor, slot, from: r, x, y })
+                self.act(s.act, At { monitor, slot, from: r, x, y, settings: matches!(host, Host::Settings) })
             }
         }
     }

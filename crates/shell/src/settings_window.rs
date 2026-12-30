@@ -64,6 +64,52 @@ pub fn clamp_popup(at: (f32, f32), size: (f32, f32), bounds: (f32, f32)) -> Rect
     rect(at.0.clamp(POPUP_MARGIN, max_x), at.1.clamp(POPUP_MARGIN, max_y), w, h)
 }
 
+/// Choose the window origin when handling a queued `WM_DPICHANGED`: prefer the live window rect
+/// when not minimized (falling back to `saved_pos`), never snapping back to a stale mid-drag
+/// `suggested` origin.
+pub(crate) fn dpi_changed_origin(live: Option<(i32, i32)>, iconic: bool, saved_pos: (i32, i32), _suggested: (i32, i32, i32, i32)) -> (i32, i32) {
+    if iconic {
+        saved_pos
+    } else {
+        live.unwrap_or(saved_pos)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct MonitorSync {
+    pub monitor: isize,
+    pub monitor_size: (i32, i32),
+    pub monitor_scale: f32,
+    pub pos: (i32, i32),
+    pub scale: f32,
+    pub logical_size: (f32, f32),
+    pub px_size: (i32, i32),
+}
+
+impl MonitorSync {
+    /// Recompute monitor geometry, scale, logical/pixel dimensions, and clamped position for `m`.
+    /// Returns `(changed, place_without_resize)`.
+    pub(crate) fn sync_monitor(&mut self, cfg_size: f32, m: &Monitor) -> (bool, bool) {
+        let (scale, w, h, px_w, px_h) = window_size(cfg_size, m.w, m.h, m.scale);
+        let next_pos = initial_pos(Some(self.pos), (px_w, px_h), m);
+        let moved = next_pos != self.pos;
+        let resized = (scale - self.scale).abs() > 1e-4 || (px_w, px_h) != self.px_size;
+        let changed = moved
+            || resized
+            || m.id != self.monitor
+            || (m.w, m.h) != self.monitor_size
+            || (m.scale - self.monitor_scale).abs() > 1e-4;
+        self.monitor = m.id;
+        self.monitor_size = (m.w, m.h);
+        self.monitor_scale = m.scale;
+        self.pos = next_pos;
+        self.scale = scale;
+        self.logical_size = (w, h);
+        self.px_size = (px_w, px_h);
+        (changed, moved && !resized)
+    }
+}
+
 pub struct SettingsWindow {
     pub hwnd: isize,
     pub monitor: isize,
@@ -184,6 +230,9 @@ impl SettingsWindow {
     }
 
     fn origin(&self) -> (i32, i32) {
+        if smooth_platform::wins::minimized(self.hwnd) {
+            return self.pos;
+        }
         let mut r = RECT::default();
         if unsafe { GetWindowRect(smooth_platform::util::hwnd(self.hwnd), &mut r) }.is_ok() {
             (r.left, r.top)
@@ -272,7 +321,9 @@ impl SettingsWindow {
             self.ctx.w = w;
             self.ctx.h = h;
             self.px_size = (px_w, px_h);
-            win::place(self.hwnd, self.pos.0, self.pos.1, px_w, px_h);
+            if !smooth_platform::wins::minimized(self.hwnd) {
+                win::place(self.hwnd, self.pos.0, self.pos.1, px_w, px_h);
+            }
             self.surface.rect = rect(0.0, 0.0, w, h);
             for s in std::iter::once(&mut self.surface).chain([&mut self.menu, &mut self.tip, &mut self.picker].into_iter().flatten()) {
                 s.glass.resize_overlay(px_w as f32, px_h as f32)?;
@@ -310,6 +361,12 @@ impl SettingsWindow {
     }
 
     pub fn dpi_changed(&mut self, st: &State, motion: Motion, dpi: u32, suggested: (i32, i32, i32, i32)) -> Result<()> {
+        let iconic = smooth_platform::wins::minimized(self.hwnd);
+        let mut rect_now = RECT::default();
+        let live_rect = (!iconic && unsafe { GetWindowRect(smooth_platform::util::hwnd(self.hwnd), &mut rect_now) }.is_ok()).then_some(rect_now);
+        let live_pos = live_rect.map(|r| (r.left, r.top));
+        let live_size = live_rect.map(|r| (r.right - r.left, r.bottom - r.top));
+
         let monitor_scale = (dpi as f32 / 96.0).max(0.5);
         let mon = smooth_platform::wins::monitor_of(self.hwnd);
         if mon != 0 {
@@ -321,17 +378,45 @@ impl SettingsWindow {
         }
         self.monitor_scale = monitor_scale;
         let (scale, w, h, px_w, px_h) = window_size(st.cfg.general.size, self.monitor_size.0, self.monitor_size.1, self.monitor_scale);
-        self.pos = (suggested.0, suggested.1);
+        self.pos = dpi_changed_origin(live_pos, iconic, self.pos, suggested);
+        let size_changed = live_size.map_or((px_w, px_h) != self.px_size, |s| s != (px_w, px_h));
         self.scale = scale;
         self.ctx.w = w;
         self.ctx.h = h;
         self.px_size = (px_w, px_h);
-        win::place(self.hwnd, self.pos.0, self.pos.1, px_w, px_h);
+        if !iconic && size_changed {
+            win::place(self.hwnd, self.pos.0, self.pos.1, px_w, px_h);
+        }
         self.surface.rect = rect(0.0, 0.0, w, h);
         for s in std::iter::once(&mut self.surface).chain([&mut self.menu, &mut self.tip, &mut self.picker].into_iter().flatten()) {
             s.glass.resize_overlay(px_w as f32, px_h as f32)?;
         }
         self.restyle_inner(st, motion, true)
+    }
+
+    pub fn sync_monitor(&mut self, st: &State, motion: Motion, m: &Monitor) -> Result<()> {
+        let mut next = MonitorSync {
+            monitor: self.monitor,
+            monitor_size: self.monitor_size,
+            monitor_scale: self.monitor_scale,
+            pos: self.pos,
+            scale: self.scale,
+            logical_size: (self.ctx.w, self.ctx.h),
+            px_size: self.px_size,
+        };
+        let (changed, place_without_resize) = next.sync_monitor(st.cfg.general.size, m);
+        if !changed {
+            return Ok(());
+        }
+        self.monitor = next.monitor;
+        self.ctx.monitor = next.monitor;
+        self.monitor_size = next.monitor_size;
+        self.monitor_scale = next.monitor_scale;
+        self.pos = next.pos;
+        if place_without_resize && !smooth_platform::wins::minimized(self.hwnd) {
+            win::place(self.hwnd, self.pos.0, self.pos.1, self.px_size.0, self.px_size.1);
+        }
+        self.restyle(st, motion)
     }
 
     pub fn moved(&mut self, x: i32, y: i32) {
@@ -434,6 +519,7 @@ impl SettingsWindow {
 
 impl Drop for SettingsWindow {
     fn drop(&mut self) {
+        crate::uia::forget(self.hwnd);
         win::destroy(self.hwnd);
     }
 }
@@ -505,5 +591,42 @@ mod tests {
         assert_eq!(clamp_popup((-20.0, -10.0), (160.0, 120.0), bounds), rect(8.0, 8.0, 160.0, 120.0));
         // Oversized popup clamps its size to bounds - 16.0.
         assert_eq!(clamp_popup((50.0, 50.0), (1200.0, 900.0), bounds), rect(8.0, 8.0, 904.0, 644.0));
+    }
+
+    #[test]
+    fn dpi_changed_origin_preserves_live_drop_position() {
+        let stale_suggested = (800, 200, 1150, 825);
+        // Live drop position wins over stale mid-drag suggested origin.
+        assert_eq!(dpi_changed_origin(Some((1420, 310)), false, (400, 150), stale_suggested), (1420, 310));
+        // Missing live rect falls back to saved position, never stale suggested origin.
+        assert_eq!(dpi_changed_origin(None, false, (400, 150), stale_suggested), (400, 150));
+        // Minimized window ignores iconic (-32000, -32000) rect and preserves saved position.
+        assert_eq!(dpi_changed_origin(Some((-32000, -32000)), true, (400, 150), stale_suggested), (400, 150));
+    }
+
+    #[test]
+    fn sync_monitor_updates_size_and_scale_when_same_monitor_shrinks() {
+        let mut state = MonitorSync {
+            monitor: 1,
+            monitor_size: (1920, 1080),
+            monitor_scale: 1.0,
+            pos: (950, 400),
+            scale: 1.0,
+            logical_size: (views::settings::W, views::settings::H),
+            px_size: (920, 660),
+        };
+        // Same monitor id (1) shrinks from 1920x1080 @ 100% to 800x600 @ 125%.
+        let shrunk = mon(0, 0, 800, 600, 1.25);
+        let (changed, place_without_resize) = state.sync_monitor(100.0, &shrunk);
+        assert!(changed);
+        assert!(!place_without_resize);
+        assert_eq!(state.monitor, 1);
+        assert_eq!(state.monitor_size, (800, 600));
+        assert_eq!(state.monitor_scale, 1.25);
+        let (exp_scale, exp_w, exp_h, exp_pw, exp_ph) = window_size(100.0, 800, 600, 1.25);
+        assert_eq!(state.scale, exp_scale);
+        assert_eq!(state.logical_size, (exp_w, exp_h));
+        assert_eq!(state.px_size, (exp_pw, exp_ph));
+        assert_eq!(state.pos, initial_pos(Some((950, 400)), (exp_pw, exp_ph), &shrunk));
     }
 }
