@@ -3,7 +3,7 @@ use crate::search;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engine, Island};
+use smooth_core::config::{AtRest, Bar, Calendar, Config, DateShows, Detail, Engine};
 use smooth_core::i18n::tr;
 use smooth_core::jumps;
 use smooth_core::removal::{self, Remove};
@@ -252,14 +252,6 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             let now = st.only().map(|d| &d.key);
             let line = |key: Option<&String>, label: &str| i(if now == key { g::CHECK } else { NONE }, label, Act::Only(key.cloned()));
             [line(None, tr("All screens"))].into_iter().chain(st.choice().iter().map(|d| line(Some(&d.key), &d.name))).collect()
-        }
-        Menu::ConfigureIsland => {
-            let now = super::settings::selected_island(st);
-            Island::ALL
-                .iter()
-                .filter(|island| super::settings::configurable(**island))
-                .map(|island| i(if *island == now { g::CHECK } else { NONE }, super::settings::island_name(*island), Act::ConfigureIsland(*island)))
-                .collect()
         }
         Menu::Date => {
             let line = |d: DateShows| {

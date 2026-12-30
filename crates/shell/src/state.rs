@@ -98,8 +98,6 @@ pub enum Menu {
     Fonts,
     /// The screens to change the settings for.
     Screens,
-    /// The component whose detailed settings are being edited.
-    ConfigureIsland,
     /// The ways to show the date.
     Date,
     /// The layouts of the keyboard to choose from.
@@ -135,57 +133,103 @@ pub enum Menu {
 pub enum Page {
     General,
     Look,
+    Liquid,
+    Shadows,
+    Motion,
     Bar,
-    Scroll,
     /// What the islands are and show.
     Islands,
+    BarHide,
     /// Their icons on the bar, their windows and the switching between them.
     Apps,
+    AppsSwitcher,
+    Search,
     Home,
     Quick,
-    Search,
+    HomeCalendar,
     Alerts,
+    AlertsApps,
+    Scroll,
     Keys,
     Ai,
+    AiKettu,
+    AiAgents,
+    AiSources,
+    AiBar,
     Feeds,
     Privacy,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 15] = [
+    pub const ALL: [Page; 26] = [
+        Page::General,
+        Page::Look,
+        Page::Liquid,
+        Page::Shadows,
+        Page::Motion,
+        Page::Bar,
+        Page::Islands,
+        Page::BarHide,
+        Page::Apps,
+        Page::AppsSwitcher,
+        Page::Search,
+        Page::Home,
+        Page::Quick,
+        Page::HomeCalendar,
+        Page::Alerts,
+        Page::AlertsApps,
+        Page::Scroll,
+        Page::Keys,
+        Page::Ai,
+        Page::AiKettu,
+        Page::AiAgents,
+        Page::AiSources,
+        Page::AiBar,
+        Page::Feeds,
+        Page::Privacy,
+        Page::About,
+    ];
+    pub const NAV: [Page; 13] = [
         Page::General,
         Page::Look,
         Page::Bar,
-        Page::Islands,
         Page::Apps,
-        Page::Scroll,
-        Page::Home,
-        Page::Quick,
         Page::Search,
+        Page::Home,
         Page::Alerts,
+        Page::Scroll,
         Page::Keys,
         Page::Ai,
         Page::Feeds,
         Page::Privacy,
         Page::About,
     ];
-    pub const NAV: [Page; 10] = [Page::General, Page::Look, Page::Bar, Page::Apps, Page::Home, Page::Alerts, Page::Keys, Page::Ai, Page::Privacy, Page::About];
-    pub fn root(self) -> Page {
+    /// Sidebar pages immediately preceded by a subtle horizontal section divider.
+    pub const NAV_BREAKS: [Page; 3] = [Page::Bar, Page::Alerts, Page::Ai];
+
+    pub fn parent(self) -> Option<Page> {
         match self {
-            Page::Islands => Page::Bar,
-            Page::Scroll => Page::Apps,
-            Page::Quick | Page::Search => Page::Home,
-            Page::Feeds => Page::Ai,
-            p => p,
+            Page::Liquid | Page::Shadows | Page::Motion => Some(Page::Look),
+            Page::Islands | Page::BarHide => Some(Page::Bar),
+            Page::AppsSwitcher => Some(Page::Apps),
+            Page::Quick | Page::HomeCalendar => Some(Page::Home),
+            Page::AlertsApps => Some(Page::Alerts),
+            Page::AiKettu | Page::AiAgents | Page::AiSources | Page::AiBar => Some(Page::Ai),
+            _ => None,
         }
     }
-    pub fn tabs(self) -> Option<&'static [Page]> {
-        match self.root() {
-            Page::Bar => Some(&[Page::Bar, Page::Islands]),
-            Page::Apps => Some(&[Page::Apps, Page::Scroll]),
-            Page::Home => Some(&[Page::Home, Page::Quick, Page::Search]),
-            Page::Ai => Some(&[Page::Ai, Page::Feeds]),
-            _ => None,
+    pub fn root(self) -> Page {
+        self.parent().unwrap_or(self)
+    }
+    pub fn children(self) -> &'static [Page] {
+        match self {
+            Page::Look => &[Page::Liquid, Page::Shadows, Page::Motion],
+            Page::Bar => &[Page::Islands, Page::BarHide],
+            Page::Apps => &[Page::AppsSwitcher],
+            Page::Home => &[Page::Quick, Page::HomeCalendar],
+            Page::Alerts => &[Page::AlertsApps],
+            Page::Ai => &[Page::AiKettu, Page::AiAgents, Page::AiSources, Page::AiBar],
+            _ => &[],
         }
     }
 }
@@ -290,7 +334,6 @@ pub enum Act {
     Program(Option<String>),
     Fold(usize),
     SelectIsland(Island),
-    ConfigureIsland(Island),
     MoveIsland(isize),
     None,
     Open(What),
@@ -2072,5 +2115,23 @@ pub mod tests {
         st.now = d.at(23 * 60 + 30);
         st.own = vec![own("Birthday", d.add(1).at(0))];
         assert_eq!(st.next_event(), None);
+    }
+    #[test]
+    fn page_tree_is_strictly_two_levels() {
+        for p in Page::ALL {
+            match p.parent() {
+                None => assert!(Page::NAV.contains(&p), "{p:?} missing from NAV"),
+                Some(parent) => {
+                    assert!(parent.parent().is_none(), "{p:?} nested deeper than 2");
+                    assert!(Page::NAV.contains(&parent), "{parent:?} missing from NAV");
+                    assert!(parent.children().contains(&p), "{parent:?} missing child {p:?}");
+                    assert_eq!(p.root(), parent);
+                }
+            }
+        }
+        for r in Page::NAV {
+            assert_eq!(r.parent(), None);
+            assert_eq!(r.root(), r);
+        }
     }
 }

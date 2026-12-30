@@ -1623,7 +1623,13 @@ impl App {
                         self.forget_password();
                         self.dirty |= topic::VIEW;
                     }
-                    _ => self.close(true),
+                    _ => {
+                        if let Some(parent) = settings_back_target(self.panel()) {
+                            self.open(What::Settings(parent), None, None);
+                        } else {
+                            self.close(true);
+                        }
+                    }
                 }
                 return;
             }
@@ -2587,6 +2593,14 @@ const TRAY_CHECK_MS: u64 = 120;
 const TRAY_POPUP_MS: u64 = 180;
 const TRAY_LATE_MS: u64 = 500;
 
+/// When `Esc` is pressed on a settings sub-page, step back to its parent page instead of closing settings.
+fn settings_back_target(panel: Option<&What>) -> Option<Page> {
+    match panel {
+        Some(What::Settings(p)) => p.parent(),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2708,5 +2722,12 @@ mod tests {
         assert!(pointer_moved(&mut origin, (505, 300)));
         assert_eq!(origin, None);
         assert!(pointer_moved(&mut origin, (500, 300)));
+    }
+    #[test]
+    fn escape_steps_back_from_settings_subpage() {
+        assert_eq!(settings_back_target(Some(&What::Settings(Page::Shadows))), Some(Page::Look));
+        assert_eq!(settings_back_target(Some(&What::Settings(Page::Islands))), Some(Page::Bar));
+        assert_eq!(settings_back_target(Some(&What::Settings(Page::Look))), None);
+        assert_eq!(settings_back_target(Some(&What::Start)), None);
     }
 }

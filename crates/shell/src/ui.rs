@@ -294,6 +294,15 @@ pub enum Kind {
     Quiet,
 }
 
+/// Semantic tone for compact status pills and badges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Neutral,
+    Accent,
+    Good,
+    Warn,
+}
+
 impl<'a, 'p> Ui<'a, 'p> {
     pub fn new(p: &'a mut Painter<'p>, st: &'a State, ctx: Ctx) -> Self {
         p.mirror(st.rtl);
@@ -336,7 +345,57 @@ impl<'a, 'p> Ui<'a, 'p> {
         h
     }
     pub fn card(&self, r: Rect) {
-        self.plate(r, 16.0, self.c.card);
+        self.group_card(r, 16.0);
+    }
+    /// A grouped inset card surface: `c.card` fill with no border in normal themes,
+    /// single `1px` `c.edge` outline over `c.solid` in high-contrast themes.
+    pub fn group_card(&self, r: Rect, radius: f32) {
+        self.plate(r, radius, self.c.card);
+    }
+    /// A crisp `1px` hairline divider horizontally inset inside a grouped card.
+    /// Drawn along the bottom edge of `r`, or across `r` when `r.h <= 1.0`.
+    pub fn card_divider(&self, r: Rect, inset: f32) {
+        let w = (r.w - 2.0 * inset).max(0.0);
+        if w <= 0.0 {
+            return;
+        }
+        let y = if r.h <= 1.0 { r.y } else { r.bottom() - 1.0 };
+        self.p.fill(rect(r.x + inset, y, w, 1.0), 0.0, self.c.line);
+    }
+    /// A compact `6px`-radius pill pairing a subtle tinted fill with crisp text.
+    pub fn badge(&self, text: &str, r: Rect, tone: Tone) {
+        let q = (r.h / 2.0).min(6.0);
+        let col = match tone {
+            Tone::Neutral => {
+                self.plate(r, q, self.c.track);
+                self.center(text, r.inset(6.0, 0.0), 11.5, 600, if self.c.edge.is_some() { self.c.text } else { self.c.dim });
+                return;
+            }
+            Tone::Accent => self.c.accent,
+            Tone::Good => self.c.good,
+            Tone::Warn => self.c.warn,
+        };
+        self.status_pill(text, r, col);
+    }
+    /// A compact `6px`-radius status pill colored by `col`, keeping text readable across themes.
+    pub fn status_pill(&self, text: &str, r: Rect, col: Color) {
+        let q = (r.h / 2.0).min(6.0);
+        let ink = match self.c.edge {
+            Some(_) => {
+                self.p.fill(r, q, self.c.solid);
+                self.p.stroke(r, q, 1.0, col);
+                col
+            }
+            None => {
+                self.p.fill(r, q, col.alpha(if self.c.dark { 0.16 } else { 0.12 }));
+                if self.c.dark {
+                    col.mix(Color::WHITE, 0.22)
+                } else {
+                    col.mix(Color::BLACK, 0.22)
+                }
+            }
+        };
+        self.center(text, r.inset(6.0, 0.0), 11.5, 600, ink);
     }
     /// A shape with a faint fill: a card, a field, a key.
     pub fn plate(&self, r: Rect, radius: f32, col: Color) {
@@ -387,7 +446,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             Kind::Normal => (self.c.track, self.c.text),
             Kind::Quiet => (Color::BLACK.alpha(0.0), self.c.dim),
         };
-        let q = (r.h / 2.0).min(14.0);
+        let q = (r.h / 2.0).min(12.0);
         if kind == Kind::Normal {
             self.plate(r, q, bg);
         } else {
@@ -413,13 +472,23 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     fn draw_toggle(&self, r: Rect, pad: f32, on: bool) {
         let t = rect(r.right() - pad - 42.0, r.cy() - 12.0, 42.0, 24.0);
+        let x = if on { t.right() - 12.0 } else { t.x + 12.0 };
+        if let Some(e) = self.c.edge {
+            self.p.fill(t, 12.0, if on { self.c.accent } else { self.c.solid });
+            self.p.stroke(t, 12.0, 1.0, e);
+            self.p.circle(x, t.cy(), if on { 8.5 } else { 8.0 }, if on { self.c.on_accent } else { self.c.text });
+            return;
+        }
         if on {
             self.p.fill(t, 12.0, self.c.accent);
+            self.p.circle(x, t.cy() + 0.8, 8.75, Color::BLACK.alpha(if self.c.dark { 0.22 } else { 0.14 }));
+            let knob = if self.c.accent.contrast(Color::WHITE) < 1.35 { self.c.on_accent } else { Color::WHITE };
+            self.p.circle(x, t.cy(), 8.5, knob);
+            self.p.arc(x, t.cy(), 8.5, 0.75, 0.0, 1.0, Color::BLACK.alpha(0.10));
         } else {
             self.plate(t, 12.0, self.c.track);
+            self.p.circle(x, t.cy(), 8.0, self.c.dim);
         }
-        let x = if on { t.right() - 12.0 } else { t.x + 12.0 };
-        self.p.circle(x, t.cy(), 8.5, if on { self.c.on_accent } else { self.c.dim });
     }
     /// A thick slider with an icon inside.
     pub fn meter(&mut self, r: Rect, value: f32, color: Color) {
@@ -439,11 +508,32 @@ impl<'a, 'p> Ui<'a, 'p> {
     pub fn slider(&mut self, r: Rect, value: f32, glyph: Option<char>, label: &str, slide: Slide) -> &mut Spot {
         let v = value.clamp(0.0, 1.0);
         let q = r.h / 2.0;
-        self.plate(r, q, self.c.track);
-        let fill = rect(r.x, r.y, (r.h + (r.w - r.h) * v).max(r.h), r.h);
-        self.p.fill(fill, q, self.c.accent);
         if let Some(gl) = glyph {
+            // Thick pill slider with embedded icon (e.g. Quick Settings brightness/volume).
+            self.plate(r, q, self.c.track);
+            let fill = rect(r.x, r.y, (r.h + (r.w - r.h) * v).max(r.h), r.h);
+            self.p.fill(fill, q, self.c.accent);
             self.p.icon(gl, rect(r.x, r.y, r.h, r.h), (r.h * 0.44).min(17.0), self.c.on_accent);
+        } else {
+            // Sleek track + circular thumb slider; keeps thumb aligned with `input::slide` hit math.
+            let thumb_r = 8.0;
+            let track_h = 6.0;
+            let track_r = track_h / 2.0;
+            let edge_pad = if r.h > 26.0 { (r.h / 2.0 - thumb_r).max(0.0) } else { 0.0 };
+            let track = rect(r.x + edge_pad, r.cy() - track_r, (r.w - 2.0 * edge_pad).max(thumb_r * 2.0), track_h);
+            let cx = track.x + thumb_r + (track.w - 2.0 * thumb_r) * v;
+            self.plate(track, track_r, self.c.track);
+            self.p.fill(rect(track.x, track.y, (cx - track.x).max(track_h), track_h), track_r, self.c.accent);
+            if self.c.edge.is_some() {
+                self.p.circle(cx, r.cy(), thumb_r, self.c.solid);
+                self.p.arc(cx, r.cy(), thumb_r, 2.0, 0.0, 1.0, self.c.accent);
+            } else {
+                self.p.circle(cx, r.cy() + 1.0, thumb_r + 0.5, Color::BLACK.alpha(if self.c.dark { 0.28 } else { 0.14 }));
+                let thumb = if self.c.accent.contrast(Color::WHITE) < 1.35 { self.c.on_accent } else { Color::WHITE };
+                self.p.circle(cx, r.cy(), thumb_r, thumb);
+                let rim = if self.c.dark { Color::BLACK.alpha(0.20) } else { Color::BLACK.alpha(0.14) };
+                self.p.arc(cx, r.cy(), thumb_r, 1.0, 0.0, 1.0, rim);
+            }
         }
         let s = self.spot(r, label, q, Act::Slide(slide));
         s.role = Role::Slider;
@@ -465,16 +555,16 @@ impl<'a, 'p> Ui<'a, 'p> {
             let cell = left.cut_left(if fair { even } else { need + spare });
             left.cut_left(3.0);
             if *on {
-                self.p.fill(cell, 9.5, back);
+                self.p.fill(cell, 9.0, back);
             }
             self.center(label, cell.inset(4.0, 0.0), 12.5, if *on { 600 } else { 400 }, if *on { ink } else { self.c.dim });
-            let s = self.spot(cell, label, 9.5, act.clone());
+            let s = self.spot(cell, label, 9.0, act.clone());
             s.role = Role::Radio(*on);
         }
     }
     pub fn field(&mut self, r: Rect, f: Field, placeholder: &str, glyph: Option<char>, size: f32) {
         let on = self.st.field == Some(f);
-        let q = (r.h / 2.0).min(14.0);
+        let q = (r.h / 2.0).min(12.0);
         self.plate(r, q, if on { self.c.raised } else { self.c.well });
         if on && self.c.edge.is_some() {
             self.chosen(r, q, 0.0);
@@ -484,7 +574,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             self.p.icon(gl, a.cut_left(18.0), 15.0, self.c.dim);
             a.cut_left(8.0);
         }
-        let s = self.spot(r, placeholder, 14.0, Act::Field(f));
+        let s = self.spot(r, placeholder, q, Act::Field(f));
         s.role = Role::Field;
         s.glow = None;
         // A plus adds what was typed, like Enter. An input method has to finish its word first.

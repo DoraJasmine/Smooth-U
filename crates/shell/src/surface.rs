@@ -484,6 +484,18 @@ fn ring_spring(follow: Option<Spring>, has_thumbs: bool) -> Option<Spring> {
     follow.filter(|_| !has_thumbs)
 }
 
+/// Active sidebar rows in Settings use a soft translucent pill fill behind the chrome;
+/// high-contrast themes and list/thumbnail selectors keep the crisp `2px` accent outline on top.
+fn ring_frame(cx: &Cx, area: (f32, f32), w: &What) -> Result<(Frame, bool)> {
+    let pal = &cx.st.pal;
+    if matches!(w, What::Settings(_)) && pal.edge.is_none() {
+        let fill = pal.accent.alpha(if pal.dark { 0.16 } else { 0.14 });
+        Ok((Frame::new(cx.gfx, area, 0.0, fill)?, true))
+    } else {
+        Ok((Frame::new(cx.gfx, area, (2.0 * cx.scale).round(), pal.accent)?, false))
+    }
+}
+
 impl Page {
     fn new(cx: &Cx, glass: &Glass) -> Result<Page> {
         let c = &cx.gfx.compositor;
@@ -602,7 +614,7 @@ impl Page {
             out = ui.done();
         })?;
         self.out = out;
-        self.parts(cx, soft)?;
+        self.parts(cx, w, soft)?;
         self.sprites(cx)?;
         let (body, day) = (self.body.take(), self.day.take());
         self.body = self.lay(cx, w, body, self.out.body, None, swap)?;
@@ -627,14 +639,18 @@ impl Page {
         Ok(())
     }
 
-    fn parts(&mut self, cx: &Cx, soft: bool) -> Result<()> {
+    fn parts(&mut self, cx: &Cx, w: &What, soft: bool) -> Result<()> {
         let (k, pal, kids) = (cx.scale, &cx.st.pal, self.root.Children()?);
         let area = (self.size.w, self.size.h);
         match self.out.ring {
             Some((r, q)) => {
                 if self.ring.is_none() {
-                    let f = Frame::new(cx.gfx, area, (2.0 * k).round(), pal.accent)?;
-                    kids.InsertAtTop(&f.visual)?;
+                    let (f, behind) = ring_frame(cx, area, w)?;
+                    if behind {
+                        kids.InsertBelow(&f.visual, &self.chrome.visual)?;
+                    } else {
+                        kids.InsertAtTop(&f.visual)?;
+                    }
                     self.ring = Some(f);
                 }
                 let spring = ring_spring(cx.motion.follow(), !self.out.thumbs.is_empty());
@@ -1252,9 +1268,13 @@ impl Surface {
             let mut fill = || -> Result<()> {
                 // The selection frame crosses over from the old page.
                 if let Some(at) = ring {
-                    let f = Frame::new(cx.gfx, (px(r, cx.scale).w, px(r, cx.scale).h), (2.0 * cx.scale).round(), cx.st.pal.accent)?;
+                    let (f, behind) = ring_frame(cx, (px(r, cx.scale).w, px(r, cx.scale).h), what)?;
                     f.go(at, 12.0 * cx.scale, None, Duration::ZERO)?;
-                    next.root.Children()?.InsertAtTop(&f.visual)?;
+                    if behind {
+                        next.root.Children()?.InsertBelow(&f.visual, &next.chrome.visual)?;
+                    } else {
+                        next.root.Children()?.InsertAtTop(&f.visual)?;
+                    }
                     next.size = px(r, cx.scale);
                     self.glass.pin(&next.root, next.size.w, next.size.h)?;
                     self.glass.pin(&next.above, next.size.w, next.size.h)?;

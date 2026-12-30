@@ -1198,7 +1198,8 @@ impl App {
             }
             Tick::Limits => {
                 let by = match self.panel() {
-                    Some(What::Widget(Island::Ai) | What::Settings(Page::Ai)) => Audience::Panel,
+                    Some(What::Widget(Island::Ai)) => Audience::Panel,
+                    Some(What::Settings(p)) if p.root() == Page::Ai => Audience::Panel,
                     _ if self.shows(|i| i == Island::Ai) => Audience::Bar,
                     _ => Audience::Nobody,
                 };
