@@ -328,6 +328,17 @@ fn interaction_regression() -> Result<()> {
     }
     let mut app = App::new(Run { logon: true, hands_off: true, screens: 1 })?;
 
+    let old = (app.screens[0].side, app.st.cfg.status.seconds, app.st.cfg.compact.time);
+    app.screens[0].side = Side::Compact;
+    app.st.cfg.status.seconds = true;
+    app.st.cfg.compact.time = true;
+    app.demand();
+    assert!(app.waiting(Tick::Clock));
+    app.st.cfg.compact.time = false;
+    app.demand();
+    assert!(!app.waiting(Tick::Clock));
+    (app.screens[0].side, app.st.cfg.status.seconds, app.st.cfg.compact.time) = old;
+
     app.st.tasks = ["a", "b", "c"].map(|id| smooth_core::tasks::Task { id: id.into(), pinned: true, ..Default::default() }).into();
     app.st.order = ["a", "b", "c"].map(Into::into).into();
     app.dirty = topic::ALL;
