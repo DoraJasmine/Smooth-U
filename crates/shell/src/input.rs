@@ -113,6 +113,35 @@ fn settings_esc_action(menu_open: bool, find_query: &str, page: Page) -> Setting
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StartEsc {
+    ClearSearch,
+    CloseFolder,
+    BackToCategory(smooth_core::library::AppCategory),
+    BackToLibrary,
+    BackToHome,
+    CloseStart,
+}
+
+fn start_esc_step(searching: bool, start_folder: bool, has_nav: bool, tab: StartTab, drill: Option<&StartDrill>) -> StartEsc {
+    if searching {
+        StartEsc::ClearSearch
+    } else if start_folder {
+        StartEsc::CloseFolder
+    } else if !has_nav {
+        StartEsc::CloseStart
+    } else if let Some(d) = drill {
+        match d {
+            StartDrill::Suite { category: Some(c), .. } => StartEsc::BackToCategory(*c),
+            _ => StartEsc::BackToLibrary,
+        }
+    } else if tab == StartTab::Library {
+        StartEsc::BackToHome
+    } else {
+        StartEsc::CloseStart
+    }
+}
+
 /// Where something from another program can go when it rests on something of the bar.
 #[derive(Debug, PartialEq)]
 enum Reach {
@@ -343,7 +372,7 @@ impl App {
             }
             Grab::Press { win, slot, place, x: px, y: py, pin: Some(pin), button: Button::Left, .. } => {
                 if let Host::Screen(n) = host {
-                    if *win == h && (x - px).hypot(y - py) > APP_DRAG {
+                    if *win == h && self.st.start_tab == StartTab::Home && self.st.start_drill.is_none() && (x - px).hypot(y - py) > APP_DRAG {
                         let (slot, place, pin) = (*slot, *place, pin.clone());
                         self.hide_tip();
                         self.feel(Host::Screen(n), slot, place, None);
@@ -1921,6 +1950,39 @@ impl App {
                 return;
             }
             VK_ESCAPE if menu => return self.leave_menu(),
+            VK_ESCAPE if !in_settings && self.panel() == Some(&What::Start) => {
+                let has_nav = crate::views::start::has_nav(&self.st);
+                match start_esc_step(!self.st.draft(Field::Search).is_empty(), self.st.start_folder.is_some(), has_nav, self.st.start_tab, self.st.start_drill.as_ref()) {
+                    StartEsc::ClearSearch => {
+                        self.st.drafts.insert(Field::Search, TextBox::default());
+                        self.dirty |= topic::EDIT;
+                        self.edited(Field::Search);
+                    }
+                    StartEsc::CloseFolder => {
+                        if self.st.field == Some(Field::FolderName) {
+                            self.st.drafts.remove(&Field::FolderName);
+                            self.set_field(None);
+                        } else {
+                            self.show_folder(None);
+                        }
+                    }
+                    StartEsc::BackToCategory(cat) => {
+                        self.st.start_drill = Some(StartDrill::Category(cat));
+                        self.dirty |= topic::VIEW;
+                    }
+                    StartEsc::BackToLibrary => {
+                        self.st.start_drill = None;
+                        self.dirty |= topic::VIEW;
+                    }
+                    StartEsc::BackToHome => {
+                        self.st.start_tab = StartTab::Home;
+                        self.st.start_drill = None;
+                        self.dirty |= topic::VIEW;
+                    }
+                    StartEsc::CloseStart => self.close(true),
+                }
+                return;
+            }
             VK_ESCAPE if !in_settings && self.st.start_folder.is_some() => {
                 if self.st.field == Some(Field::FolderName) {
                     self.st.drafts.remove(&Field::FolderName);
@@ -3090,6 +3152,22 @@ mod tests {
         for f in [Field::Search, Field::FolderName, Field::Todo, Field::Agenda, Field::Timer, Field::WifiPassword, Field::Filter, Field::Clips] {
             assert!(!is_settings_field(f), "{f:?} should be an Overlay field");
         }
+    }
+
+    #[test]
+    fn start_esc_navigation_order() {
+        use smooth_core::library::AppCategory;
+        let suite_in_cat = StartDrill::Suite { category: Some(AppCategory::Dev), id: "folder:anaconda".into(), name: "Anaconda".into() };
+        let suite_top = StartDrill::Suite { category: None, id: "folder:anaconda".into(), name: "Anaconda".into() };
+        let cat = StartDrill::Category(AppCategory::Dev);
+        assert_eq!(start_esc_step(true, true, true, StartTab::Library, Some(&suite_in_cat)), StartEsc::ClearSearch);
+        assert_eq!(start_esc_step(false, true, true, StartTab::Home, None), StartEsc::CloseFolder);
+        assert_eq!(start_esc_step(false, false, false, StartTab::Library, Some(&suite_in_cat)), StartEsc::CloseStart);
+        assert_eq!(start_esc_step(false, false, true, StartTab::Library, Some(&suite_in_cat)), StartEsc::BackToCategory(AppCategory::Dev));
+        assert_eq!(start_esc_step(false, false, true, StartTab::Library, Some(&suite_top)), StartEsc::BackToLibrary);
+        assert_eq!(start_esc_step(false, false, true, StartTab::Library, Some(&cat)), StartEsc::BackToLibrary);
+        assert_eq!(start_esc_step(false, false, true, StartTab::Library, None), StartEsc::BackToHome);
+        assert_eq!(start_esc_step(false, false, true, StartTab::Home, None), StartEsc::CloseStart);
     }
 
     #[test]

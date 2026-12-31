@@ -4,7 +4,7 @@ use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::calendars::{self, Day};
 use smooth_core::color::{Color, Contrast, Palette};
-use smooth_core::config::{Agents, Animations, AppsOn, AtRest, Border, Calendar, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
+use smooth_core::config::{Agents, Animations, AppsAs, AppsOn, AtRest, Border, Calendar, Config, Corner, DateShows, Hide, Island, Previews, Profile, Saving, Several, Tool, TrayDrop};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
@@ -12,6 +12,7 @@ use smooth_core::habits::Habits;
 use smooth_core::i18n::{self, tr};
 use smooth_core::ics::Event;
 use smooth_core::jumps::Group;
+use smooth_core::library::AppCategory;
 use smooth_core::lyrics::{self, Line};
 use smooth_core::release::{Release, Version};
 use smooth_core::start::{Folder, StartPins, Tile};
@@ -221,6 +222,19 @@ impl Page {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StartTab {
+    #[default]
+    Home,
+    Library,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StartDrill {
+    Category(AppCategory),
+    Suite { category: Option<AppCategory>, id: String, name: String },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
     #[default]
     Stash,
@@ -346,6 +360,9 @@ pub enum Act {
     Unpin(String),
     StartPin(String, bool),
     StartTile(Tile),
+    StartTab(StartTab),
+    StartView(AppsAs),
+    StartDrill(Option<StartDrill>),
     EditFolder(u32),
     Ungroup(u32),
     /// Put an app into a folder, or into a new one together with another.
@@ -875,6 +892,8 @@ pub struct State {
     pub field: Option<Field>,
     pub results: Vec<Hit>,
     pub start_folder: Option<u32>,
+    pub start_tab: StartTab,
+    pub start_drill: Option<StartDrill>,
     /// The folders that are open in the list of all apps.
     pub open_folders: std::collections::BTreeSet<String>,
     pub pin_drag: Option<smooth_core::start::Drag>,
@@ -1086,6 +1105,8 @@ impl State {
             field: None,
             results: vec![],
             start_folder: None,
+            start_tab: StartTab::Home,
+            start_drill: None,
             open_folders: Default::default(),
             pin_drag: None,
             clips: vec![],

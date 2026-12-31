@@ -1099,7 +1099,7 @@ impl Page {
     pub fn jump(&mut self, cx: &Cx, w: &What, y: f32) -> Result<Option<Place>> {
         let Some(b) = &mut self.body else { return Ok(None) };
         b.go(cx, w, y, cx.motion.follow().map(|s| Spring::new(s.omega, 1.0)))?;
-        Ok(b.out.spots.iter().position(|s| s.r.y >= y && matches!(s.act, Act::Launch(_) | Act::AppFolder(_))).map(Place::Body))
+        Ok(b.out.spots.iter().position(|s| s.r.y >= y && matches!(s.act, Act::Launch(_) | Act::AppFolder(_) | Act::StartDrill(_))).map(Place::Body))
     }
     /// Bring row `i` of the list of the day into view.
     pub fn reveal_event(&mut self, cx: &Cx, w: &What, i: usize) -> Result<()> {

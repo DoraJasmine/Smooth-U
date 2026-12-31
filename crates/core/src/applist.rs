@@ -17,11 +17,14 @@ pub enum Row {
     },
 }
 
-/// `#` in front for digits and signs, `…` at the end for writing without letters of its own, such as Chinese.
-fn letter(name: &str) -> (u8, char) {
+/// `#` in front for digits and signs, `A`–`Z` for Latin/resolved CJK pinyin, `…` at the end for unresolved scripts.
+pub fn letter_with(name: &str, cjk: impl Fn(char) -> Option<char>) -> (u8, char) {
     match name.trim_start().chars().next().map(fold) {
         Some(c) if c.is_alphabetic() && (c as u32) < 0x2E80 => (1, c.to_uppercase().next().unwrap_or(c)),
-        Some(c) if c.is_alphabetic() => (2, '…'),
+        Some(c) if c.is_alphabetic() => match cjk(c) {
+            Some(l) => (1, l.to_ascii_uppercase()),
+            None => (2, '…'),
+        },
         _ => (0, '#'),
     }
 }
@@ -31,6 +34,9 @@ fn key(name: &str) -> String {
 
 /// `apps` are names and folders. A folder with a single app would only be in the way of it.
 pub fn rows(apps: &[(&str, &str)], open: &BTreeSet<String>) -> Vec<Row> {
+    rows_with(apps, open, |_| None)
+}
+pub fn rows_with(apps: &[(&str, &str)], open: &BTreeSet<String>, cjk: impl Fn(char) -> Option<char>) -> Vec<Row> {
     let mut folders: HashMap<String, Vec<usize>> = HashMap::new();
     for (i, (_, f)) in apps.iter().enumerate().filter(|a| !a.1 .1.is_empty()) {
         folders.entry(key(f)).or_default().push(i);
@@ -39,10 +45,13 @@ pub fn rows(apps: &[(&str, &str)], open: &BTreeSet<String>) -> Vec<Row> {
     let alone = (0..apps.len()).filter(|&i| !folders.contains_key(&key(apps[i].1))).map(|i| (apps[i].0, vec![i], false));
     let mut top: Vec<(&str, Vec<usize>, bool)> = alone.collect();
     top.extend(folders.into_values().map(|v| (apps[v[0]].1, v, true)));
-    top.sort_by_cached_key(|(name, v, _)| (letter(name).0, key(name), v[0]));
+    top.sort_by_cached_key(|(name, v, _)| {
+        let (group, ch) = letter_with(name, &cjk);
+        (group, ch, key(name), v[0])
+    });
     let (mut out, mut last) = (vec![], None);
     for (name, mut v, folder) in top {
-        let l = letter(name).1;
+        let l = letter_with(name, &cjk).1;
         if last != Some(l) {
             last = Some(l);
             out.push(Row::Letter(l));
@@ -62,9 +71,12 @@ pub fn rows(apps: &[(&str, &str)], open: &BTreeSet<String>) -> Vec<Row> {
 
 /// The letters names begin with, each once and with the place of its first name.
 pub fn letters<'a>(names: impl Iterator<Item = &'a str>) -> Vec<(char, usize)> {
+    letters_with(names, |_| None)
+}
+pub fn letters_with<'a>(names: impl Iterator<Item = &'a str>, cjk: impl Fn(char) -> Option<char>) -> Vec<(char, usize)> {
     let mut out: Vec<(char, usize)> = vec![];
     for (i, n) in names.enumerate() {
-        let l = letter(n).1;
+        let l = letter_with(n, &cjk).1;
         if !out.iter().any(|o| o.0 == l) {
             out.push((l, i));
         }
@@ -119,6 +131,14 @@ mod tests {
     #[test]
     fn a_letter_leads_to_its_first_app() {
         assert_eq!(letters(["7-Zip", "9x", "Ägypten", "Audio", "Édith", "Яндекс", "微信", "메모장"].into_iter()), [('#', 0), ('A', 2), ('E', 4), ('Я', 5), ('…', 6)]);
+        let pinyin = |c: char| match c {
+            '微' | '网' => Some('W'),
+            '剪' => Some('J'),
+            _ => None,
+        };
+        assert_eq!(letters_with(["7-Zip", "剪映", "微信", "网易云", "메모장"].into_iter(), pinyin), [('#', 0), ('J', 1), ('W', 2), ('…', 4)]);
+        let rows = rows_with(&[("Zoom", ""), ("微信", ""), ("剪映", "")], &BTreeSet::new(), pinyin);
+        assert_eq!(rows, vec![Row::Letter('J'), Row::App { at: 2, inside: false }, Row::Letter('W'), Row::App { at: 1, inside: false }, Row::Letter('Z'), Row::App { at: 0, inside: false }]);
     }
     #[test]
     fn homes_of_apps() {

@@ -33,6 +33,8 @@ pub struct App {
     pub place: String,
     /// The folder it is in, in the Start menu of Windows. Only found out when asked for.
     pub folder: String,
+    /// Precomputed CJK pinyin initial (`'A'..='Z'`) for Chinese app names, if applicable.
+    pub initial: Option<char>,
     pub remove: Remove,
 }
 
@@ -202,6 +204,9 @@ fn with_explorer(mut v: Vec<App>) -> Vec<App> {
         let target = crate::util::explorer();
         v.push(App { id: EXPLORER.into(), name: crate::wins::describe(&target), target, ..Default::default() });
     }
+    for a in &mut v {
+        a.initial = a.name.trim_start().chars().next().and_then(crate::util::pinyin_initial);
+    }
     v
 }
 fn removable(full: String) -> Remove {
@@ -306,7 +311,8 @@ pub fn steam() -> Vec<App> {
                 let place = vdf(&t, "installdir").first().map(|d| l.join("steamapps/common").join(d).to_string_lossy().replace('/', "\\")).unwrap_or_default();
                 let remove = Remove::Steam(id.to_string());
                 let id = format!("{STEAM}{id}");
-                out.push(App { id, name: name.to_string(), place, remove, ..Default::default() });
+                let initial = name.trim_start().chars().next().and_then(crate::util::pinyin_initial);
+                out.push(App { id, name: name.to_string(), place, initial, remove, ..Default::default() });
             }
         }
     }

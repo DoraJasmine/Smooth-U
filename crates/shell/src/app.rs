@@ -25,7 +25,7 @@ use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::blink::{Blinks, REST};
 use smooth_core::color::Color;
 use smooth_core::config::{
-    Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile,
+    Agents, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile,
 };
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::{comma, pair, tr};
@@ -2017,6 +2017,7 @@ impl App {
                     self.dirty |= topic::ICONS;
                 }
                 st.apps = v;
+                crate::views::start::reconcile(st);
                 self.mend_pins();
                 self.windows();
                 self.refresh_search();
@@ -2031,6 +2032,7 @@ impl App {
             Msg::Uninstalled(_, name, Err(e)) => self.say(&pair(tr("That did not work"), name), &e),
             Msg::Uninstalled(id, name, Ok(())) => {
                 st.apps.retain(|a| a.id != id);
+                crate::views::start::reconcile(st);
                 st.icons.borrow_mut().remove(&id);
                 let bar = st.pins().contains(&id).then(|| st.pins().to_vec());
                 if st.cfg.bar.start_pins.as_ref().is_some_and(|v| v.contains(&id)) || bar.is_some() {
@@ -2641,8 +2643,7 @@ impl App {
     pub fn refresh_apps(&mut self) {
         if self.apps_at.is_none_or(|t| t.elapsed().as_secs() > 600) {
             self.apps_at = Some(Instant::now());
-            let search = &self.st.cfg.search;
-            jobs::apps(&self.link, search.folders && search.apps_as == AppsAs::List);
+            jobs::apps(&self.link, true);
         }
     }
     /// Look at the apps again in `ms`, and twice more: Windows takes some seconds to put a new shortcut into its own
@@ -3228,6 +3229,8 @@ impl App {
         if what != What::Start {
             self.release_start();
             self.st.start_folder = None;
+            self.st.start_tab = StartTab::Home;
+            self.st.start_drill = None;
         }
         self.clear_tray_menu();
         self.close_menu();
@@ -3333,6 +3336,8 @@ impl App {
         match w {
             What::Start => {
                 self.st.start_folder = None;
+                self.st.start_tab = StartTab::Home;
+                self.st.start_drill = None;
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.st.can_hibernate = util::session::can_hibernate();
@@ -3421,6 +3426,8 @@ impl App {
             self.set_field(None);
         }
         self.st.start_folder = None;
+        self.st.start_tab = StartTab::Home;
+        self.st.start_drill = None;
         self.forget_password();
         self.st.only = None;
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
@@ -4276,7 +4283,10 @@ impl App {
         if was.status.keyboard != now.status.keyboard {
             self.look_at_keyboard();
         }
-        if (was.search.folders, was.search.apps_as) != (now.search.folders, now.search.apps_as) {
+        if (was.search.all_apps, &was.search.hidden) != (now.search.all_apps, &now.search.hidden) {
+            crate::views::start::reconcile(&mut self.st);
+        }
+        if was.search.folders != now.search.folders {
             self.apps_at = None;
             self.refresh_apps();
         }

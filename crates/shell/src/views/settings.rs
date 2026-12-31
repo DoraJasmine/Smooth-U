@@ -1986,10 +1986,8 @@ fn search(l: &mut List) {
             l.button(tr("Pins of the Windows menu"), tr("Adds them to those here, once. What is in a folder comes as single apps"), tr("Take over"), Act::TakePins);
         }
         if cfg.search.all_apps || finding {
-            l.pick(tr("Arrange all apps"), "", picks!(cfg.search.apps_as, search.apps_as; tr("Grid") => AppsAs::Grid, tr("List") => AppsAs::List));
-            if cfg.search.apps_as == AppsAs::List || finding {
-                l.toggle(tr("Folders of the Windows menu"), tr("Apps that Windows keeps together stay together"), cfg.search.folders, |c| c.search.folders ^= true);
-            }
+            l.pick(tr("Arrange all apps"), "", picks!(cfg.search.apps_as, search.apps_as; tr("Library") => AppsAs::Library, tr("Grid") => AppsAs::Grid, tr("List") => AppsAs::List));
+            l.toggle(tr("Folders of the Windows menu"), tr("Apps that Windows keeps together stay together"), cfg.search.folders, |c| c.search.folders ^= true);
             for id in &cfg.search.hidden {
                 let k = id.clone();
                 l.button(&st.app_name(id), tr("Hidden from Start"), tr("Show again"), Act::Set(Rc::new(move |c| c.search.hidden.retain(|x| *x != k))));

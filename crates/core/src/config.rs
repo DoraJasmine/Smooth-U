@@ -165,8 +165,8 @@ impl Calendar {
 }
 choice!(Units { Celsius, Fahrenheit });
 choice!(
-    /// How Start shows all apps: as tiles, or as a list under letters.
-    AppsAs { Grid, List }
+    /// How Start shows all apps: as an App Library of category cards, tiles, or a list under letters.
+    AppsAs { Library, Grid, List }
 );
 choice!(
     /// Where Start opens: out of the pill, in the middle of the screen, or at its button.
@@ -1441,8 +1441,8 @@ impl Default for SearchCfg {
             recent: true,
             places: false,
             all_apps: true,
-            apps_as: AppsAs::Grid,
-            folders: false,
+            apps_as: AppsAs::Library,
+            folders: true,
             hidden: vec![],
         }
     }
@@ -2337,5 +2337,13 @@ seconds = 0
         // Legacy unknown "activity" token in hand-edited config is ignored cleanly.
         let parsed = Config::parse("[bar]\norder = [\"pill\", \"activity\", \"status\", \"apps\"]\n");
         assert!(parsed.bar.order.iter().all(|i| !i.is_activity()));
+    }
+    #[test]
+    fn apps_as_defaults_to_library_and_parses_legacy_values() {
+        assert_eq!(Config::default().search.apps_as, AppsAs::Library);
+        assert!(Config::default().search.folders);
+        assert_eq!(Config::parse("[search]\napps_as = \"library\"\n").search.apps_as, AppsAs::Library);
+        assert_eq!(Config::parse("[search]\napps_as = \"grid\"\n").search.apps_as, AppsAs::Grid);
+        assert_eq!(Config::parse("[search]\napps_as = \"list\"\n").search.apps_as, AppsAs::List);
     }
 }

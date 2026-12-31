@@ -241,6 +241,23 @@ impl App {
             }
             Act::StartTile(Tile::App(id)) => self.launch(id, false),
             Act::StartTile(Tile::Folder(id)) => self.show_folder(Some(id)),
+            Act::StartTab(tab) => {
+                if self.st.start_tab != tab || self.st.start_drill.is_some() {
+                    self.st.start_tab = tab;
+                    self.st.start_drill = None;
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::StartView(as_) => {
+                self.st.start_tab = StartTab::Library;
+                self.st.start_drill = None;
+                self.set(|c| c.search.apps_as = as_);
+            }
+            Act::StartDrill(drill) => {
+                self.st.start_tab = StartTab::Library;
+                self.st.start_drill = drill;
+                self.dirty |= topic::VIEW;
+            }
             Act::EditFolder(id) => {
                 self.show_folder(Some(id));
                 let Some(f) = self.st.start_folder() else { return };

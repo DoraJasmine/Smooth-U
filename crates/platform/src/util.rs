@@ -723,6 +723,52 @@ pub mod session {
     }
 }
 
+/// Maps a Simplified or Traditional Chinese character to its uppercase ASCII pinyin initial (`'A'..='Z'`),
+/// returning `None` for non-CJK characters or rare characters outside GB2312 Level-1.
+pub fn pinyin_initial(c: char) -> Option<char> {
+    if !('\u{4E00}'..='\u{9FFF}').contains(&c) && !('\u{3400}'..='\u{4DBF}').contains(&c) {
+        return None;
+    }
+    let simplified = simplify_chinese(&c.to_string());
+    let wide: Vec<u16> = simplified.chars().next().unwrap_or(c).encode_utf16(&mut [0u16; 2]).to_vec();
+    let mut out = [0u8; 4];
+    let n = unsafe { WideCharToMultiByte(936, 0, &wide, Some(&mut out), None, None) };
+    if n != 2 || !(0xA1..=0xFE).contains(&out[1]) {
+        return None;
+    }
+    let code = u16::from_be_bytes([out[0], out[1]]);
+    if !(0xB0A1..=0xD7F9).contains(&code) {
+        return None;
+    }
+    const BOUNDS: [(u16, char); 23] = [
+        (0xB0A1, 'A'),
+        (0xB0C5, 'B'),
+        (0xB2C1, 'C'),
+        (0xB4EE, 'D'),
+        (0xB6EA, 'E'),
+        (0xB7A2, 'F'),
+        (0xB8C1, 'G'),
+        (0xB9FE, 'H'),
+        (0xBBF7, 'J'),
+        (0xBFA6, 'K'),
+        (0xC0AC, 'L'),
+        (0xC2E8, 'M'),
+        (0xC4C3, 'N'),
+        (0xC5B6, 'O'),
+        (0xC5BE, 'P'),
+        (0xC6DA, 'Q'),
+        (0xC8BB, 'R'),
+        (0xC8F6, 'S'),
+        (0xCBFA, 'T'),
+        (0xCDDA, 'W'),
+        (0xCEF4, 'X'),
+        (0xD1B9, 'Y'),
+        (0xD4D1, 'Z'),
+    ];
+    let idx = BOUNDS.partition_point(|&(start, _)| start <= code).checked_sub(1)?;
+    Some(BOUNDS[idx].1)
+}
+
 /// Maps Traditional Chinese characters to Simplified Chinese using Windows NLS, leaving other scripts intact.
 pub fn simplify_chinese(s: &str) -> String {
     if s.is_ascii() {
@@ -803,5 +849,32 @@ mod tests {
         assert_eq!(super::simplify_chinese("軌跡 – 周杰倫"), "轨迹 – 周杰伦");
         assert_eq!(super::simplify_chinese("Hello, world! 123"), "Hello, world! 123");
         assert_eq!(super::simplify_chinese(""), "");
+    }
+    #[test]
+    fn pinyin_initial_maps_simplified_and_traditional_chinese() {
+        assert_eq!(super::pinyin_initial('微'), Some('W'));
+        assert_eq!(super::pinyin_initial('网'), Some('W'));
+        assert_eq!(super::pinyin_initial('網'), Some('W'));
+        assert_eq!(super::pinyin_initial('剪'), Some('J'));
+        assert_eq!(super::pinyin_initial('騰'), Some('T'));
+        assert_eq!(super::pinyin_initial('爱'), Some('A'));
+        assert_eq!(super::pinyin_initial('桌'), Some('Z'));
+        assert_eq!(super::pinyin_initial('A'), None);
+        assert_eq!(super::pinyin_initial('7'), None);
+        // GBK/4 extension Hanzi with lead byte 0xB0..=0xD7 and trail byte < 0xA1 must NOT map to a random letter.
+        let mut gbk4_checked = 0;
+        for cp in 0x4E00u32..=0x9FFF {
+            let Some(ch) = char::from_u32(cp) else { continue };
+            let simplified = super::simplify_chinese(&ch.to_string());
+            let c = simplified.chars().next().unwrap_or(ch);
+            let wide: Vec<u16> = c.encode_utf16(&mut [0u16; 2]).to_vec();
+            let mut out = [0u8; 4];
+            let n = unsafe { super::WideCharToMultiByte(936, 0, &wide, Some(&mut out), None, None) };
+            if n == 2 && (0xB0..=0xD7).contains(&out[0]) && out[1] < 0xA1 {
+                assert_eq!(super::pinyin_initial(ch), None, "GBK/4 char {ch} (0x{:02X}{:02X}) must return None", out[0], out[1]);
+                gbk4_checked += 1;
+            }
+        }
+        assert!(gbk4_checked > 100, "expected GBK/4 test coverage, checked {gbk4_checked}");
     }
 }

@@ -28,6 +28,7 @@ pub mod kettu;
 pub mod keyboard;
 pub mod knob;
 pub mod layout;
+pub mod library;
 pub mod looks;
 pub mod lunar;
 pub mod lyrics;
