@@ -823,8 +823,8 @@ fn list(ui: &mut Ui, mut a: Rect) {
         let (pic, text) = (rect(r.x + 10.0, r.cy() - 13.0, 26.0, 26.0), rect(r.x + 48.0, r.y, r.w - 60.0, r.h));
         match row {
             Row::Letter(l) => {
-                ui.spot(rect(r.x + 6.0, r.y, 36.0, r.h), &l.to_string(), 9.0, Act::Open(What::Menu(Menu::Letters))).detail = tr("Go to a letter").into();
-                ui.text(&l.to_string(), r.inset(18.0, 0.0), 12.5, 600, c.dim);
+                ui.spot(r, &l.to_string(), 10.0, Act::Open(What::Menu(Menu::Letters))).detail = tr("Go to a letter").into();
+                ui.text(&l.to_string(), r.inset(14.0, 0.0), 12.5, 600, c.dim);
             }
             Row::Folder { name, count, open } => {
                 ui.spot(r, &name, 12.0, Act::AppFolder(name.clone())).role = Role::Toggle(open);
@@ -1051,9 +1051,13 @@ mod tests {
         assert!(out.spots.iter().any(|s| matches!(s.act, Act::StartDrill(Some(StartDrill::Category(AppCategory::Dev))))), "top-row Dev card spot must survive lower strip paint");
         assert!(out.spots.iter().any(|s| matches!(&s.act, Act::Launch(id) if id == "code")), "top-row app launch spot must survive lower strip paint");
 
-        // List view also folds suites even when legacy `folders = false`.
+        // List view also folds suites even when legacy `folders = false`, and letter headers span the full row width.
         let list_rows = rows(&st);
         assert!(list_rows.iter().any(|r| matches!(r, Row::Folder { name, count: 2, .. } if name == "Anaconda (MiniConda)")));
+        st.cfg.search.apps_as = AppsAs::List;
+        let list_out = h.draw(&st, ctx, (640.0, 500.0), body);
+        let letter_spot = list_out.spots.iter().find(|s| matches!(s.act, Act::Open(What::Menu(Menu::Letters)))).expect("letter header spot");
+        assert!(letter_spot.r.w >= 630.0, "letter header row should be full-width clickable, got {}", letter_spot.r.w);
     }
 
     #[test]
