@@ -645,6 +645,8 @@ pub struct Shot {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Keys {
     pub monitor: isize,
+    /// Which companion activity island is hovered.
+    pub island: Island,
     /// How wide it was. It stays that way, or the keys would run away from the pointer with the next song.
     pub width: f32,
     /// Paused with them: the music stays, whatever else there is to show, so that it can go on.
@@ -824,8 +826,8 @@ pub struct State {
     pub louder: Option<(String, f32)>,
     /// A new song, or one that was stopped or went on, is shown until then.
     pub song_until: Option<Instant>,
-    /// Until then the pill of an upright bar lies down for what has begun, see `pill_news`.
-    pub told_until: Option<Instant>,
+    /// Until then each companion activity pill of an upright bar lies down for what has begun, see `activity_news`.
+    pub told_until: [Option<Instant>; 4],
     /// The screen where a panel is open in the place an upright pill would lie down in.
     pub no_place: Cell<Option<isize>>,
     /// The words of the song that plays. None of them can be known, too; `None` means nobody has said yet.
@@ -1045,7 +1047,7 @@ impl State {
             volume_until: None,
             louder: None,
             song_until: None,
-            told_until: None,
+            told_until: [None; 4],
             no_place: Cell::new(None),
             lyrics: None,
             light: None,
@@ -1514,35 +1516,36 @@ impl State {
             self.pill_rest()
         }
     }
-    /// What the main pill shows at rest. Persistent live activities live in `activity()`.
+    /// What the main pill shows at rest. Persistent live activities live in `activity_of()`.
     pub fn pill_rest(&self) -> Pill {
         Pill::Idle
     }
-    /// Persistent live activity shown on the companion `Island::Activity` pill.
-    pub fn activity(&self) -> Option<Pill> {
+    /// Persistent live activity shown on one typed companion activity island.
+    pub fn activity_of(&self, island: Island) -> Option<Pill> {
         let now = Instant::now();
-        if self.music().is_some() && self.song_until.is_some_and(|t| t > now) {
-            Some(Pill::Media)
-        } else if self.timer.is_some() {
-            Some(Pill::Timer)
-        } else if self.music().is_some_and(|t| t.playing || self.keys.is_some_and(|k| k.hold)) {
-            Some(Pill::Media)
-        } else if let Some((start, title)) = self.next_event() {
-            Some(Pill::Next(start, title.into()))
-        } else if !self.busy_agents().is_empty() {
-            Some(Pill::Agents)
-        } else if self.music().is_some() && self.gives_way().is_none_or(|t| t > now) {
-            Some(Pill::Media)
-        } else {
-            None
+        match island {
+            Island::ActivityTimer => self.timer.is_some().then_some(Pill::Timer),
+            Island::ActivityMedia => {
+                let t = self.music()?;
+                let active = self.song_until.is_some_and(|u| u > now)
+                    || t.playing
+                    || self.keys.is_some_and(|k| k.hold && k.island == Island::ActivityMedia)
+                    || self.gives_way().is_none_or(|u| u > now);
+                active.then_some(Pill::Media)
+            }
+            Island::ActivityNext => self.next_event().map(|(start, title)| Pill::Next(start, title.into())),
+            Island::ActivityAgents => (!self.busy_agents().is_empty()).then_some(Pill::Agents),
+            _ => None,
         }
     }
-    /// Between two songs Windows reports a pause, or nothing at all, for a moment. Whether that is worth waiting for: the
-    /// pill would show something else in between. `open`: somebody is looking at the button, which must answer at once.
-    pub fn between_songs(&self, next: Option<&os::media::Track>, open: bool) -> bool {
-        let Some(now) = &self.track else { return false };
-        let Some(next) = next else { return true };
-        !open && now.playing && !next.playing && now.app == next.app && (self.next_event().is_some() || !self.busy_agents().is_empty())
+    /// Active companion activity islands in canonical order outward from `Island::Pill`.
+    pub fn active_activities(&self) -> impl Iterator<Item = Island> + '_ {
+        Island::ACTIVITIES.iter().copied().filter(|&i| self.activity_of(i).is_some())
+    }
+    /// Between two songs Windows may briefly report no track at all. Waiting avoids flickering the media capsule away.
+    pub fn between_songs(&self, next: Option<&os::media::Track>, _open: bool) -> bool {
+        let Some(_) = &self.track else { return false };
+        next.is_none()
     }
     /// How long the pill shows what has become of the music, if that is news.
     pub fn song_news(&self, next: Option<&os::media::Track>) -> Option<Duration> {
@@ -1557,9 +1560,9 @@ impl State {
     pub fn gives_way(&self) -> Option<Instant> {
         self.silent.filter(|_| self.cfg.pill.at_rest != AtRest::Greeting).map(|t| t + SILENCE)
     }
-    /// What the companion activity pill of an upright bar tells in full once, and then in short. `None`: nothing.
-    pub fn pill_news(&self) -> Option<String> {
-        match self.activity()? {
+    /// What one companion activity pill of an upright bar tells in full once, and then in short. `None`: nothing.
+    pub fn activity_news(&self, island: Island) -> Option<String> {
+        match self.activity_of(island)? {
             Pill::Timer => self.timer.as_ref().map(|t| format!("timer{}{}", t.focus, t.total)),
             Pill::Agents => self.busy_agents().first().map(|a| format!("{}{}", a.id, a.phase.waits())),
             Pill::Next(start, title) => Some(format!("{start}{title}")),
@@ -1571,12 +1574,16 @@ impl State {
     pub fn pill_lies(&self, monitor: isize) -> bool {
         self.cfg.bar.edge.upright() && self.pill(monitor) != Pill::Idle && self.no_place.get() != Some(monitor)
     }
-    /// Whether the companion activity pill of an upright bar lies down over the windows to say all it has to say.
-    pub fn activity_lies(&self, monitor: isize) -> bool {
-        let Some(what) = self.activity() else { return false };
+    /// Whether one companion activity pill of an upright bar lies down over the windows to say all it has to say.
+    pub fn activity_lies(&self, island: Island, monitor: isize) -> bool {
+        let Some(idx) = island.activity_index() else { return false };
+        if self.activity_of(island).is_none() {
+            return false;
+        }
         let now = Instant::now();
-        let news = [self.told_until, self.song_until.filter(|_| what == Pill::Media)].into_iter().flatten().any(|t| t > now);
-        self.cfg.bar.edge.upright() && (news || self.keys.is_some_and(|k| k.monitor == monitor)) && self.no_place.get() != Some(monitor)
+        let news = [self.told_until[idx], self.song_until.filter(|_| island == Island::ActivityMedia)].into_iter().flatten().any(|t| t > now);
+        let hovered = self.keys.is_some_and(|k| k.monitor == monitor && k.island == island);
+        self.cfg.bar.edge.upright() && (news || hovered) && self.no_place.get() != Some(monitor)
     }
     /// Whether the pill stays off the bar, as it has nothing to say.
     pub fn pill_away(&self, monitor: isize) -> bool {
@@ -1936,9 +1943,13 @@ pub mod tests {
         let look = os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         st.track = Some(track("player", true));
+        st.cfg.alerts.kettu = Agents::All;
+        st.agents = Some(vec![Agent { id: "k1".into(), title: "Work".into(), project: "Smooth-U".into(), run: "1".into(), phase: Phase::Working, by: Maker::Kettu, within: vec![] }]);
         let soon = Some(Instant::now() + Duration::from_secs(60));
         st.volume_until = soon;
         assert!(!st.pill_lies(1), "it always does on the others");
+        let media_idx = Island::ActivityMedia.activity_index().unwrap();
+        let agents_idx = Island::ActivityAgents.activity_index().unwrap();
         for edge in [Edge::Left, Edge::Right] {
             (st.cfg.bar.edge, st.volume_until) = (edge, soon);
             assert!(st.pill_lies(1) && st.pill_lies(2));
@@ -1946,18 +1957,25 @@ pub mod tests {
             st.no_place.set(Some(1));
             assert!(!st.pill_lies(1) && st.pill_lies(2));
             (st.volume_until, st.no_place) = (None, Cell::new(None));
-            assert!(!st.pill_lies(1) && !st.activity_lies(1), "music can go on for hours");
-            st.told_until = soon;
-            assert!(st.activity_lies(1) && !st.pill_lies(1));
-            (st.told_until, st.keys) = (None, Some(Keys { monitor: 2, width: 200.0, hold: false }));
-            assert!(!st.activity_lies(1) && st.activity_lies(2), "where it is pointed at");
+            assert!(!st.pill_lies(1) && !st.activity_lies(Island::ActivityMedia, 1) && !st.activity_lies(Island::ActivityAgents, 1), "music can go on for hours");
+            // Upright news on Agents does not expand Media.
+            st.told_until[agents_idx] = soon;
+            assert!(st.activity_lies(Island::ActivityAgents, 1) && !st.activity_lies(Island::ActivityMedia, 1) && !st.pill_lies(1));
+            st.told_until[agents_idx] = None;
+            st.told_until[media_idx] = soon;
+            assert!(st.activity_lies(Island::ActivityMedia, 1) && !st.activity_lies(Island::ActivityAgents, 1));
+            // Hovering Media on monitor 2 expands only Media on monitor 2.
+            (st.told_until, st.keys) = ([None; 4], Some(Keys { monitor: 2, island: Island::ActivityMedia, width: 200.0, hold: false }));
+            assert!(!st.activity_lies(Island::ActivityMedia, 1) && st.activity_lies(Island::ActivityMedia, 2), "where it is pointed at");
+            assert!(!st.activity_lies(Island::ActivityAgents, 2), "other activity pill stays folded");
             st.keys = None;
         }
-        let playing = st.pill_news();
+        let playing = st.activity_news(Island::ActivityMedia);
         assert!(playing.is_some());
         st.track = None;
-        assert_eq!((st.pill_news(), st.pill_lies(1), st.activity_lies(1)), (None, false, false));
-        assert_ne!(playing, st.pill_news());
+        assert_eq!((st.activity_news(Island::ActivityMedia), st.pill_lies(1), st.activity_lies(Island::ActivityMedia, 1)), (None, false, false));
+        assert_ne!(playing, st.activity_news(Island::ActivityMedia));
+        assert!(st.activity_news(Island::ActivityAgents).is_some());
     }
     #[test]
     fn the_pill_keeps_the_song_until_the_next_one() {
@@ -1966,11 +1984,10 @@ pub mod tests {
         st.track = Some(track("a", true));
         let (paused, other) = (track("a", false), track("b", false));
         assert!(st.between_songs(None, false) && !st.between_songs(Some(&track("a", true)), false));
-        assert!(!st.between_songs(Some(&paused), false), "the song stays in the pill anyway");
+        assert!(!st.between_songs(Some(&paused), false), "pausing keeps media capsule independent of other activities");
         st.now = Date::new(2026, 12, 24).at(14 * 60 + 30);
         st.own = vec![OwnEvent { title: "Dentist".into(), start: st.now + 600 }];
-        assert!(st.between_songs(Some(&paused), false));
-        assert!(!st.between_songs(Some(&paused), true) && !st.between_songs(Some(&other), false));
+        assert!(!st.between_songs(Some(&paused), false) && !st.between_songs(Some(&paused), true) && !st.between_songs(Some(&other), false));
     }
     #[test]
     fn a_new_song_is_shown_for_a_moment_if_that_is_wanted() {
@@ -1987,34 +2004,41 @@ pub mod tests {
         assert!(st.song_news(Some(&b)).is_none(), "the pill leaves this player out");
         st.cfg.pill.quiet.clear();
         st.timer = Some(Timer { ends: Instant::now(), total: 60, paused: None, focus: false });
-        assert_eq!(st.activity(), Some(Pill::Timer));
+        assert_eq!(st.active_activities().collect::<Vec<_>>(), vec![Island::ActivityTimer, Island::ActivityMedia]);
         assert_eq!(st.pill(0), Pill::Idle);
         st.song_until = Some(Instant::now() + Duration::from_secs(9));
-        assert_eq!(st.activity(), Some(Pill::Media));
+        assert_eq!(st.activity_of(Island::ActivityMedia), Some(Pill::Media));
+        assert_eq!(st.activity_of(Island::ActivityTimer), Some(Pill::Timer));
         assert_eq!(st.pill(0), Pill::Idle);
     }
     #[test]
     fn music_that_is_left_out_is_not_in_the_pill() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.track = Some(track("video", true));
-        assert_eq!((st.activity(), st.pill(0)), (Some(Pill::Media), Pill::Idle));
+        assert_eq!((st.activity_of(Island::ActivityMedia), st.pill(0)), (Some(Pill::Media), Pill::Idle));
         st.cfg.pill.quiet = vec!["video".into()];
-        assert_eq!((st.activity(), st.pill(0)), (None, Pill::Idle));
+        assert_eq!((st.activity_of(Island::ActivityMedia), st.pill(0)), (None, Pill::Idle));
         st.track = Some(track("songs", false));
-        assert_eq!((st.activity(), st.pill(0)), (Some(Pill::Media), Pill::Idle));
+        assert_eq!((st.activity_of(Island::ActivityMedia), st.pill(0)), (Some(Pill::Media), Pill::Idle));
         st.cfg.pill.music = false;
-        assert_eq!((st.activity(), st.pill(0)), (None, Pill::Idle));
+        assert_eq!((st.activity_of(Island::ActivityMedia), st.pill(0)), (None, Pill::Idle));
     }
     #[test]
     fn music_paused_in_the_pill_stays_there() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.track = Some(track("player", false));
+        st.cfg.pill.at_rest = AtRest::Nothing;
+        st.silent = Instant::now().checked_sub(Duration::from_secs(400));
         st.events = vec![Event { title: "Dentist".into(), place: String::new(), start: st.now + 600, end: st.now + 1200, all_day: false, link: None }];
-        assert!(matches!(st.activity(), Some(Pill::Next(..))));
-        st.keys = Some(Keys { monitor: 1, width: 200.0, hold: true });
-        assert_eq!(st.activity(), Some(Pill::Media));
+        assert!(matches!(st.activity_of(Island::ActivityNext), Some(Pill::Next(..))));
+        assert_eq!(st.activity_of(Island::ActivityMedia), None);
+        st.keys = Some(Keys { monitor: 1, island: Island::ActivityMedia, width: 200.0, hold: true });
+        assert_eq!(st.activity_of(Island::ActivityMedia), Some(Pill::Media));
+        // Hold on another activity island does not keep timed-out paused music alive.
+        st.keys = Some(Keys { monitor: 1, island: Island::ActivityAgents, width: 200.0, hold: true });
+        assert_eq!(st.activity_of(Island::ActivityMedia), None);
         st.track = None;
-        assert!(matches!(st.activity(), Some(Pill::Next(..))));
+        assert!(matches!(st.activity_of(Island::ActivityNext), Some(Pill::Next(..))));
     }
     #[test]
     fn silent_music_gives_way_to_what_was_chosen() {
@@ -2022,33 +2046,36 @@ pub mod tests {
         st.track = Some(track("player", false));
         let ago = |s| Instant::now().checked_sub(Duration::from_secs(s));
         st.silent = ago(400);
-        assert_eq!(st.activity(), Some(Pill::Media));
+        assert_eq!(st.activity_of(Island::ActivityMedia), Some(Pill::Media));
         st.cfg.pill.at_rest = AtRest::Nothing;
-        assert_eq!((st.activity(), st.pill_away(0)), (None, true));
+        assert_eq!((st.activity_of(Island::ActivityMedia), st.pill_away(0)), (None, true));
         st.silent = ago(20);
-        assert_eq!((st.activity(), st.pill_away(0)), (Some(Pill::Media), true));
+        assert_eq!((st.activity_of(Island::ActivityMedia), st.pill_away(0)), (Some(Pill::Media), true));
         st.track = None;
-        assert_eq!((st.activity(), st.pill_away(0)), (None, true));
+        assert_eq!((st.activity_of(Island::ActivityMedia), st.pill_away(0)), (None, true));
         st.volume_until = Some(Instant::now() + Duration::from_secs(60));
         assert!(!st.pill_away(0));
     }
     #[test]
-    fn persistent_states_live_in_activity_while_main_pill_stays_idle() {
+    fn persistent_states_coexist_as_independent_activities_while_main_pill_stays_idle() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.cfg.alerts.kettu = Agents::All;
         st.agents = Some(vec![Agent { id: "k1".into(), title: "Task".into(), project: "Smooth-U".into(), run: "1".into(), phase: Phase::Working, by: Maker::Kettu, within: vec![] }]);
-        assert_eq!((st.activity(), st.pill_rest(), st.pill(0)), (Some(Pill::Agents), Pill::Idle, Pill::Idle));
+        assert_eq!((st.active_activities().collect::<Vec<_>>(), st.pill_rest(), st.pill(0)), (vec![Island::ActivityAgents], Pill::Idle, Pill::Idle));
         // Transient overlay on main pill does not hide persistent activity.
         st.volume_until = Some(Instant::now() + Duration::from_secs(5));
-        assert_eq!((st.pill(0), st.activity()), (Pill::Volume, Some(Pill::Agents)));
+        assert_eq!((st.pill(0), st.activity_of(Island::ActivityAgents)), (Pill::Volume, Some(Pill::Agents)));
         st.volume_until = None;
-        // Priority: Timer > playing Media > Next > Agents > paused Media.
+        // All four persistent activities coexist in canonical order: Timer, Media, Next, Agents.
         st.events = vec![Event { title: "Standup".into(), place: String::new(), start: st.now + 300, end: st.now + 900, all_day: false, link: None }];
-        assert!(matches!(st.activity(), Some(Pill::Next(..))));
+        assert_eq!(st.active_activities().collect::<Vec<_>>(), vec![Island::ActivityNext, Island::ActivityAgents]);
         st.track = Some(track("music", true));
-        assert_eq!(st.activity(), Some(Pill::Media));
+        assert_eq!(st.active_activities().collect::<Vec<_>>(), vec![Island::ActivityMedia, Island::ActivityNext, Island::ActivityAgents]);
         st.timer = Some(Timer { ends: Instant::now() + Duration::from_secs(60), total: 60, paused: None, focus: true });
-        assert_eq!(st.activity(), Some(Pill::Timer));
+        assert_eq!(
+            st.active_activities().collect::<Vec<_>>(),
+            vec![Island::ActivityTimer, Island::ActivityMedia, Island::ActivityNext, Island::ActivityAgents]
+        );
         assert_eq!(st.pill(0), Pill::Idle);
     }
     #[test]
@@ -2124,9 +2151,9 @@ pub mod tests {
         let own = |title: &str, start| OwnEvent { title: title.into(), start };
         st.now = d.at(14 * 60 + 30);
         st.own = vec![own("Later", d.at(16 * 60)), own("Dentist", d.at(15 * 60))];
-        assert_eq!((st.activity(), st.pill(0)), (Some(Pill::Next(d.at(15 * 60), "Dentist".into())), Pill::Idle));
+        assert_eq!((st.activity_of(Island::ActivityNext), st.pill(0)), (Some(Pill::Next(d.at(15 * 60), "Dentist".into())), Pill::Idle));
         st.events = vec![Event { title: "Call".into(), place: String::new(), start: d.at(14 * 60 + 45), end: d.at(15 * 60), all_day: false, link: None }];
-        assert_eq!((st.activity(), st.pill(0)), (Some(Pill::Next(d.at(14 * 60 + 45), "Call".into())), Pill::Idle));
+        assert_eq!((st.activity_of(Island::ActivityNext), st.pill(0)), (Some(Pill::Next(d.at(14 * 60 + 45), "Call".into())), Pill::Idle));
         // One without a time is kept at midnight, and does not start then.
         st.now = d.at(23 * 60 + 30);
         st.own = vec![own("Birthday", d.add(1).at(0))];

@@ -96,7 +96,10 @@ pub fn topics(w: &What) -> u32 {
     use topic::*;
     match w {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS | KEYBOARD | WEATHER,
-        What::Island(I::Activity) => PILL | MEDIA | TIMER | AGENDA | APPS | ICONS | CLOCK,
+        What::Island(I::ActivityTimer) => PILL | TIMER | CLOCK,
+        What::Island(I::ActivityMedia) => PILL | MEDIA | ICONS,
+        What::Island(I::ActivityNext) => PILL | AGENDA | CLOCK,
+        What::Island(I::ActivityAgents) => PILL | APPS | ICONS,
         What::Island(I::Charge) | What::Widget(I::Charge) => CHARGE,
         What::Compact | What::Island(I::Status) => CLOCK | SECOND | NET | SOUND | POWER | WEATHER | PRIVACY | KEYBOARD,
         What::Island(I::Tray) | What::Widget(I::Tray) => TRAY | ICONS,
@@ -178,8 +181,8 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
             },
             if st.pill_lies(monitor) { "lies".into() } else { String::new() },
         ),
-        What::Island(I::Activity) => (
-            match st.activity() {
+        What::Island(i) if i.is_activity() => (
+            match st.activity_of(*i) {
                 Some(Pill::Media) => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
                 Some(Pill::Agents) => {
                     let list = st.busy_agents();
@@ -190,8 +193,8 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
                 None => String::new(),
             },
             match st.keys {
-                _ if st.activity() != Some(Pill::Media) => String::new(),
-                Some(k) if k.monitor == monitor => "keys".into(),
+                _ if *i != I::ActivityMedia => String::new(),
+                Some(k) if k.monitor == monitor && k.island == I::ActivityMedia => "keys".into(),
                 _ => {
                     if bar::singing(st) {
                         "words".into()
@@ -199,7 +202,7 @@ pub fn key(st: &State, w: &What, monitor: isize) -> Key {
                         String::new()
                     }
                 }
-            } + if st.activity_lies(monitor) { " lies" } else { "" },
+            } + if st.activity_lies(*i, monitor) { " lies" } else { "" },
         ),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Note => (st.toast.as_ref().map_or(String::new(), |t| format!("note{}{}", t.note.id, t.note.title)), String::new()),
@@ -340,22 +343,26 @@ mod tests {
         let tip = |t: &str| What::Tip(t.into());
         assert_eq!(change(&key(&st, &tip("12 MB/s"), 0), &key(&st, &tip("13 MB/s"), 0)), Change::InPlace);
         assert!(flows(&tip("#ff0000"), &tip("#ff0011")) && !flows(&tip("One icon"), &tip("Another")));
-        let act = |st: &State, monitor| key(st, &What::Island(smooth_core::config::Island::Activity), monitor);
+        let media = |st: &State, monitor| key(st, &What::Island(smooth_core::config::Island::ActivityMedia), monitor);
         st.track = Some(crate::state::tests::track("player", true));
-        let plain = act(&st, 1);
-        st.keys = Some(Keys { monitor: 1, width: 200.0, hold: false });
-        assert_eq!((change(&plain, &act(&st, 1)), change(&plain, &act(&st, 2))), (Change::Content, Change::InPlace));
+        let plain = media(&st, 1);
+        st.keys = Some(Keys { monitor: 1, island: smooth_core::config::Island::ActivityMedia, width: 200.0, hold: false });
+        assert_eq!((change(&plain, &media(&st, 1)), change(&plain, &media(&st, 2))), (Change::Content, Change::InPlace));
+        // Hovering a different activity island does not switch Media into keys mode.
+        st.keys = Some(Keys { monitor: 1, island: smooth_core::config::Island::ActivityAgents, width: 200.0, hold: false });
+        assert_eq!(change(&plain, &media(&st, 1)), Change::InPlace);
+        st.keys = Some(Keys { monitor: 1, island: smooth_core::config::Island::ActivityMedia, width: 200.0, hold: false });
         // The words take the place of the title, and that of the next line is no news.
         let line = |at| smooth_core::lyrics::Line { at, text: "La".into() };
         st.lyrics = Some([line(0.0), line(1.0)].into());
-        let words = act(&st, 2);
-        assert_eq!((change(&plain, &words), change(&words, &act(&st, 1))), (Change::Content, Change::Content));
+        let words = media(&st, 2);
+        assert_eq!((change(&plain, &words), change(&words, &media(&st, 1))), (Change::Content, Change::Content));
         st.track.as_mut().unwrap().position = 1.5;
-        assert_eq!(change(&words, &act(&st, 2)), Change::InPlace);
-        // Switching activity kind or track title triggers a page transition.
+        assert_eq!(change(&words, &media(&st, 2)), Change::InPlace);
+        // Switching track title triggers a page transition.
         let other_track = {
             st.track.as_mut().unwrap().title = "Next".into();
-            act(&st, 2)
+            media(&st, 2)
         };
         assert_eq!(change(&words, &other_track), Change::Page);
     }

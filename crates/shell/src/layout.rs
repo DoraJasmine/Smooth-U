@@ -41,19 +41,23 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let (width, grown) = (edge.turn((ctx.w, ctx.h)).0, grown.filter(|_| !edge.upright()));
     let mut order: Vec<_> = st.islands_on(ctx.monitor).collect();
     let pill_zone = bar.zone(Island::Pill).unwrap_or(Zone::Middle);
-    if st.activity().is_some() {
+    let active: Vec<Island> = st.active_activities().collect();
+    if !active.is_empty() {
         if let Some(pos) = order.iter().position(|i| *i == Island::Pill) {
-            let insert_at = if pill_zone == Zone::Right { pos } else { pos + 1 };
-            order.insert(insert_at, Island::Activity);
+            if pill_zone == Zone::Right {
+                order.splice(pos..pos, active.iter().copied().rev());
+            } else {
+                order.splice(pos + 1..pos + 1, active.iter().copied());
+            }
         } else {
-            order.push(Island::Activity);
+            order.extend(active.iter().copied());
         }
     }
     let at = |i: Island| order.iter().position(|o| *o == i).unwrap_or(0);
     let from_pill = |i: Island| at(i).abs_diff(at(Island::Pill));
     let long = |ctx: Ctx, i: Island| match i {
         Island::Pill if edge.upright() => bar::pill_slot(st, sh),
-        Island::Activity if edge.upright() => bar::activity_slot(st, sh),
+        i if i.is_activity() && edge.upright() => bar::activity_slot(st, sh, i),
         _ => edge.turn(bar::size(st, sh, ctx, i)).0,
     };
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { long(*ctx, *i) } }).collect();
@@ -76,7 +80,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         }
         // Too tight: apps matter more than the widgets, and those furthest from the pill go first. What only is to be
         // clicked goes after all that is to be read.
-        let rank = |i: Island| (!matches!(i, Island::Activity | Island::Tray | Island::Desktops | Island::ShowDesktop), from_pill(i));
+        let rank = |i: Island| (!(i.is_activity() || matches!(i, Island::Tray | Island::Desktops | Island::ShowDesktop)), from_pill(i));
         // Keep the island showing an open panel even if its button would no longer fit.
         let Some(out) = items.iter().map(|i| i.kind).filter(|i| !i.fixed() && Some(*i) != owner).max_by_key(|i| rank(*i)) else { break };
         items.retain(|i| i.kind != out);
@@ -87,8 +91,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     // The old single-row layout places a trailing desktop button in the corner
     // until the user explicitly adjusts spacing or creates separate zones.
     let auto_corner = bar.left.is_empty() && bar.right.is_empty() && bar.positions.is_empty() && bar.order.last() == Some(&Island::ShowDesktop) && !edge.upright();
-    let zone = |i| {
-        if i == Island::Activity {
+    let zone = |i: Island| {
+        if i.is_activity() {
             Some(pill_zone)
         } else if auto_corner && i == Island::ShowDesktop {
             Some(Zone::Right)
@@ -106,7 +110,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
             let t = match zone(p.kind) {
                 Some(Zone::Left) => 0.,
                 Some(Zone::Right) => 1.,
-                _ => bar.position(if p.kind == Island::Activity { Island::Pill } else { p.kind }) as f32 / 100.,
+                _ => bar.position(if p.kind.is_activity() { Island::Pill } else { p.kind }) as f32 / 100.,
             };
             p.x = left + (free * t).round();
             left += p.w + GAP;
@@ -127,7 +131,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         placed = grow(&placed, i, s.0, hold, width, GAP, margin);
     }
     let place = |p: Placed<Island>| {
-        let rest = if matches!(p.kind, Island::Pill | Island::Activity) { bar::PILL_H } else { bar::H };
+        let rest = if p.kind == Island::Pill || p.kind.is_activity() { bar::PILL_H } else { bar::H };
         let deep = match grown {
             Some((i, s)) if i == p.kind => s.1,
             _ if p.kind == Island::Pill && !edge.upright() => bar::pill_height(st, ctx.monitor),
@@ -141,8 +145,10 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         if !st.pill_away(ctx.monitor) {
             lay_pill(st, sh, *ctx, &mut out);
         }
-        if st.activity_lies(ctx.monitor) {
-            lay_activity(st, sh, *ctx, &mut out);
+        for i in Island::ACTIVITIES.iter().copied() {
+            if st.activity_lies(i, ctx.monitor) {
+                lay_activity(st, sh, *ctx, i, &mut out);
+            }
         }
     }
     if mirrored(st) {
@@ -170,10 +176,10 @@ fn lay_pill(st: &State, sh: &Shared, ctx: Ctx, all: &mut Vec<(Island, Rect)>) {
         None => {}
     }
 }
-fn lay_activity(st: &State, sh: &Shared, ctx: Ctx, all: &mut Vec<(Island, Rect)>) {
+fn lay_activity(st: &State, sh: &Shared, ctx: Ctx, island: Island, all: &mut Vec<(Island, Rect)>) {
     let (edge, screen, margin) = (st.cfg.bar.edge, (ctx.w, ctx.h), st.cfg.bar.distance);
-    let (len, deep) = edge.turn(bar::size(st, sh, ctx, Island::Activity));
-    if let Some((_, r)) = all.iter_mut().find(|p| p.0 == Island::Activity) {
+    let (len, deep) = edge.turn(bar::size(st, sh, ctx, island));
+    if let Some((_, r)) = all.iter_mut().find(|p| p.0 == island) {
         let most = (edge.turn(screen).0 - margin - len).max(margin);
         let at = (edge.seat(screen, *r).middle() - len / 2.0).round().clamp(margin, most);
         *r = edge.place(screen, Seat { at, len, off: margin, deep });
@@ -246,7 +252,7 @@ impl AppsAnchor {
                     r.h = h;
                     r.y = if bottom { ctx.h - bar.distance - h } else { bar.distance };
                 }
-                let base = if *kind == Island::Activity { *r } else { home(*kind).unwrap_or(*r) };
+                let base = if kind.is_activity() { *r } else { home(*kind).unwrap_or(*r) };
                 r.x = if left { edge.min(base.right()).max(MARGIN + r.w).min(edge) - r.w } else { edge.max(base.x).min(ctx.w - MARGIN - r.w).max(edge) };
                 edge = if left { r.x - GAP } else { r.right() + GAP };
             }
@@ -980,55 +986,90 @@ mod tests {
         }
     }
     #[test]
-    fn companion_activity_appears_inward_of_pill_and_hides_when_idle() {
+    fn companion_activities_appear_inward_of_pill_in_order_and_hide_when_idle() {
         use smooth_core::agents::{Agent, Maker, Phase};
         use smooth_core::config::Agents;
         let sh = shared();
-        let make_busy = |st: &mut State| {
+        let make_all_busy = |st: &mut State| {
+            st.timer = Some(crate::state::Timer { ends: std::time::Instant::now() + std::time::Duration::from_secs(60), total: 60, paused: None, focus: true });
+            st.track = Some(crate::state::tests::track("music", true));
+            st.events = vec![smooth_core::ics::Event { title: "Standup".into(), place: String::new(), start: st.now + 300, end: st.now + 900, all_day: false, link: None }];
             st.cfg.alerts.kettu = Agents::All;
             st.agents = Some(vec![Agent { id: "k1".into(), title: "Work".into(), project: "Smooth-U".into(), run: "1".into(), phase: Phase::Working, by: Maker::Kettu, within: vec![] }]);
         };
-        // Idle: no Island::Activity.
-        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        // Idle: no companion activity islands.
+        let (mut ctx, mut st) = screen(2560.0, 1080.0);
         let idle = islands(&st, &sh, &mut ctx, None);
-        assert!(idle.iter().all(|(i, _)| *i != Island::Activity));
+        assert!(idle.iter().all(|(i, _)| !i.is_activity()));
 
-        // Left zone: Pill in Left -> Activity appears immediately to the right of Pill.
+        // Left zone: Pill in Left -> [Pill, Timer, Media, Next, Agents] left-to-right.
         st.cfg.bar.left = vec![Island::Pill];
         st.cfg.bar.order = vec![Island::Apps];
         st.cfg.bar.right = vec![Island::Status];
-        make_busy(&mut st);
+        make_all_busy(&mut st);
         let left_row = islands(&st, &sh, &mut ctx, None);
-        let pill = left_row.iter().find(|(i, _)| *i == Island::Pill).unwrap().1;
-        let act = left_row.iter().find(|(i, _)| *i == Island::Activity).unwrap().1;
-        assert!(act.x >= pill.right() + GAP - 0.1 && act.h == bar::PILL_H, "left: pill={pill:?} act={act:?}");
+        let kinds: Vec<Island> = left_row.iter().map(|(i, _)| *i).filter(|i| *i == Island::Pill || i.is_activity()).collect();
+        assert_eq!(kinds, vec![Island::Pill, Island::ActivityTimer, Island::ActivityMedia, Island::ActivityNext, Island::ActivityAgents]);
+        for pair in left_row.iter().filter(|(i, _)| *i == Island::Pill || i.is_activity()).collect::<Vec<_>>().windows(2) {
+            assert!(pair[1].1.x >= pair[0].1.right() + GAP - 0.1 && pair[1].1.h == bar::PILL_H);
+        }
 
-        // Middle zone: Pill in Middle -> Activity appears immediately to the right of Pill.
+        // Middle zone: Pill in Middle -> [Pill, Timer, Media, Next, Agents] left-to-right.
         st.cfg.bar.left.clear();
         st.cfg.bar.order = vec![Island::Pill, Island::Apps];
         st.cfg.bar.right = vec![Island::Status];
         let mid_row = islands(&st, &sh, &mut ctx, None);
-        let pill = mid_row.iter().find(|(i, _)| *i == Island::Pill).unwrap().1;
-        let act = mid_row.iter().find(|(i, _)| *i == Island::Activity).unwrap().1;
-        assert!(act.x >= pill.right() + GAP - 0.1, "middle: pill={pill:?} act={act:?}");
+        let mid_kinds: Vec<Island> = mid_row.iter().map(|(i, _)| *i).filter(|i| *i == Island::Pill || i.is_activity()).collect();
+        assert_eq!(mid_kinds, vec![Island::Pill, Island::ActivityTimer, Island::ActivityMedia, Island::ActivityNext, Island::ActivityAgents]);
 
-        // Right zone: Pill in Right -> Activity appears immediately to the left of Pill.
+        // Right zone: Pill in Right -> mirrored inward [Agents, Next, Media, Timer, Pill].
         st.cfg.bar.left = vec![Island::Apps];
         st.cfg.bar.order.clear();
         st.cfg.bar.right = vec![Island::Status, Island::Pill];
         let right_row = islands(&st, &sh, &mut ctx, None);
-        let pill = right_row.iter().find(|(i, _)| *i == Island::Pill).unwrap().1;
-        let act = right_row.iter().find(|(i, _)| *i == Island::Activity).unwrap().1;
-        assert!(act.right() + GAP <= pill.x + 0.1, "right: pill={pill:?} act={act:?}");
+        let right_kinds: Vec<Island> = right_row.iter().map(|(i, _)| *i).filter(|i| *i == Island::Pill || i.is_activity()).collect();
+        assert_eq!(right_kinds, vec![Island::ActivityAgents, Island::ActivityNext, Island::ActivityMedia, Island::ActivityTimer, Island::Pill]);
 
-        // AtRest::Nothing: main Pill hides while Activity stays visible in Pill's zone.
+        // AtRest::Nothing: main Pill hides while active companion capsules stay visible.
         st.cfg.bar.left = vec![Island::Pill];
         st.cfg.bar.order = vec![Island::Apps];
         st.cfg.bar.right = vec![Island::Status];
         st.cfg.pill.at_rest = AtRest::Nothing;
         let hidden_pill = islands(&st, &sh, &mut ctx, None);
         assert!(hidden_pill.iter().all(|(i, _)| *i != Island::Pill));
-        assert!(hidden_pill.iter().any(|(i, _)| *i == Island::Activity));
+        let active_kinds: Vec<Island> = hidden_pill.iter().map(|(i, _)| *i).filter(|i| i.is_activity()).collect();
+        assert_eq!(active_kinds, vec![Island::ActivityTimer, Island::ActivityMedia, Island::ActivityNext, Island::ActivityAgents]);
+    }
+    #[test]
+    fn narrow_screen_drops_widgets_then_furthest_activities_preserving_apps_and_pill() {
+        use smooth_core::agents::{Agent, Maker, Phase};
+        use smooth_core::config::Agents;
+        let sh = shared();
+        let (mut ctx, mut st) = screen(920.0, 1080.0);
+        st.cfg.bar.left = vec![Island::Cpu, Island::Memory, Island::Pill];
+        st.cfg.bar.order = vec![Island::Apps];
+        st.cfg.bar.right = vec![Island::Status];
+        for k in 0..6 {
+            st.tasks.push(smooth_core::tasks::Task { id: format!("app{k}"), windows: vec![k + 1], pinned: false });
+        }
+        st.timer = Some(crate::state::Timer { ends: std::time::Instant::now() + std::time::Duration::from_secs(60), total: 60, paused: None, focus: true });
+        st.track = Some(crate::state::tests::track("music", true));
+        st.cfg.pill.lyrics = true;
+        st.lyrics = Some([smooth_core::lyrics::Line { at: 0.0, text: "A wide lyric line on a tight screen".into() }].into());
+        st.events = vec![smooth_core::ics::Event { title: "Standup Meeting".into(), place: String::new(), start: st.now + 300, end: st.now + 900, all_day: false, link: None }];
+        st.cfg.alerts.kettu = Agents::All;
+        st.agents = Some(vec![Agent { id: "k1".into(), title: "Work".into(), project: "Smooth-U".into(), run: "1".into(), phase: Phase::Working, by: Maker::Kettu, within: vec![] }]);
+
+        let row = islands(&st, &sh, &mut ctx, None);
+        assert!(row.iter().any(|(i, _)| *i == Island::Pill), "main Pill never drops");
+        assert!(row.iter().any(|(i, _)| *i == Island::Apps), "Apps never drops");
+        assert!(ctx.apps >= 4, "Apps keeps minimum slots, got {}", ctx.apps);
+        // Ordinary telemetry widgets drop before any activity capsule.
+        assert!(row.iter().all(|(i, _)| !matches!(i, Island::Cpu | Island::Memory)));
+        // If any activity dropped, Agents (furthest from Pill) dropped before Timer (closest).
+        let has_timer = row.iter().any(|(i, _)| *i == Island::ActivityTimer);
+        let has_agents = row.iter().any(|(i, _)| *i == Island::ActivityAgents);
+        assert!(has_timer || !has_agents);
     }
     #[test]
     fn locked_apps_stay_anchored_when_activity_appears() {
@@ -1050,7 +1091,7 @@ mod tests {
         let mut busy_row = islands(&st, &sh, &mut ctx, None);
         AppsAnchor::place(&mut saved, &st, &mut ctx, &mut busy_row, &mut None);
         let apps_after = busy_row.iter().find(|(i, _)| *i == Island::Apps).unwrap().1;
-        assert!(busy_row.iter().any(|(i, _)| *i == Island::Activity));
+        assert!(busy_row.iter().any(|(i, _)| *i == Island::ActivityAgents));
         assert_eq!((apps_after.x, apps_after.w), (apps_before.x, apps_before.w));
     }
     #[test]

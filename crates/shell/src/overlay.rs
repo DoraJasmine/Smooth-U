@@ -62,7 +62,7 @@ pub struct Cargo {
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
     let o = panel_owner(w).filter(|_| !floats(st, w))?;
-    Some(if o == Island::Activity && st.activity() != Some(Pill::Media) { Island::Pill } else { o })
+    Some(if o.is_activity() && st.activity_of(o).is_none() { Island::Pill } else { o })
 }
 /// Whether a panel that could grow out of an island opens beside the bar instead. Start can do so on its own.
 pub fn floats(st: &State, w: &What) -> bool {
@@ -72,7 +72,7 @@ pub fn floats(st: &State, w: &What) -> bool {
 /// The island that normally expands, even when the panel is set to float.
 pub fn panel_owner(w: &What) -> Option<Island> {
     match w {
-        What::Player => Some(Island::Activity),
+        What::Player => Some(Island::ActivityMedia),
         What::Home | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
         What::Quick(_) => Some(Island::Status),
         _ => layout::widget_owner(w),
@@ -87,7 +87,7 @@ pub fn arrange(st: &State, sh: &Shared, ctx: &mut Ctx, open: Option<&Panel>, gro
     let Some(p) = open else { return places };
     let lying: Vec<Rect> = places
         .iter()
-        .filter(|x| x.0 == Island::Pill && st.pill_lies(ctx.monitor) || x.0 == Island::Activity && st.activity_lies(ctx.monitor))
+        .filter(|x| x.0 == Island::Pill && st.pill_lies(ctx.monitor) || x.0.is_activity() && st.activity_lies(x.0, ctx.monitor))
         .map(|x| x.1)
         .collect();
     if lying.is_empty() {
@@ -666,7 +666,7 @@ impl Overlay {
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
         let card = self.card(st).map(|c| Panel { what: What::Note, monitor: self.m.id, from: layout::corner(st, self.ctx, c, views::size(st, &sh, self.ctx, &What::Note)) });
         // On a screen where its island is left out, a panel floats.
-        let owner = |w: &What| grows_from(st, w).filter(|o| st.islands_on(self.m.id).any(|i| i == *o) || (*o == Island::Activity && st.activity().is_some()));
+        let owner = |w: &What| grows_from(st, w).filter(|o| st.islands_on(self.m.id).any(|i| i == *o) || (o.is_activity() && st.activity_of(*o).is_some()));
         let mut grown = panel.as_ref().and_then(|p| Some((owner(&p.what)?, views::size(st, &sh, self.ctx, &p.what))));
         let edge = self.edge;
         let locked = st.cfg.bar.lock_apps && !edge.upright() && self.side != Side::Compact;
@@ -1685,8 +1685,8 @@ fn edge_hit_rect(edge: Edge, screen: (f32, f32), st: &State, sh: &Shared, i: Isl
     let margin = st.cfg.bar.distance + 1.0;
     let (s, whole) = (edge.seat(screen, r), edge.turn(screen).0);
     let (mut from, mut to, mut deep) = (s.at, s.end(), s.off + s.deep / 2.0);
-    if matches!(i, Island::Pill | Island::Activity) && edge.upright() {
-        let slot = if i == Island::Pill { views::bar::pill_slot(st, sh) } else { views::bar::activity_slot(st, sh) };
+    if (i == Island::Pill || i.is_activity()) && edge.upright() {
+        let slot = if i == Island::Pill { views::bar::pill_slot(st, sh) } else { views::bar::activity_slot(st, sh, i) };
         let half = slot / 2.0;
         (from, to, deep) = (from.min(s.middle() - half), to.max(s.middle() + half), s.off.min(st.cfg.bar.distance) + views::bar::PILL_H);
     }
@@ -1834,11 +1834,12 @@ mod tests {
         assert!(Side::Pill.shows(Island::Pill) && !Side::Pill.shows(Island::Apps));
     }
     #[test]
-    fn player_panel_grows_from_activity_island_when_media_is_active() {
+    fn player_panel_grows_from_media_activity_island_even_when_other_activities_are_active() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
+        st.timer = Some(crate::state::Timer { ends: std::time::Instant::now() + std::time::Duration::from_secs(60), total: 60, paused: None, focus: true });
         st.track = Some(crate::state::tests::track("music", true));
-        assert_eq!(grows_from(&st, &What::Player), Some(Island::Activity));
+        assert_eq!(grows_from(&st, &What::Player), Some(Island::ActivityMedia));
         assert_eq!(grows_from(&st, &What::Home), Some(Island::Pill));
         st.track = None;
         assert_eq!(grows_from(&st, &What::Player), Some(Island::Pill));
@@ -1850,11 +1851,11 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         st.cfg.bar.edge = Edge::Left;
         st.track = Some(crate::state::tests::track("music", true));
-        let slot = views::bar::activity_slot(&st, &sh);
+        let slot = views::bar::activity_slot(&st, &sh, Island::ActivityMedia);
         assert!(slot > views::bar::PILL_H, "media activity slot ({slot}) must exceed PILL_H to test hover stability");
         let lying = rect(8.0, 400.0, 220.0, views::bar::PILL_H);
-        let span = edge_hit_rect(Edge::Left, (1920.0, 1080.0), &st, &sh, Island::Activity, lying);
-        assert!(span.h >= slot - 0.5, "upright Activity hit span height {} shrank below slot {}", span.h, slot);
+        let span = edge_hit_rect(Edge::Left, (1920.0, 1080.0), &st, &sh, Island::ActivityMedia, lying);
+        assert!(span.h >= slot - 0.5, "upright ActivityMedia hit span height {} shrank below slot {}", span.h, slot);
     }
     #[test]
     fn settings_is_not_an_overlay_sheet() {

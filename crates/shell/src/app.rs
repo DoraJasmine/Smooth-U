@@ -433,8 +433,8 @@ pub struct App {
     failed: u32,
     /// How often in a row not everything could be painted.
     unpainted: u32,
-    /// What the pill of an upright bar has said last, see `State::pill_news`.
-    told: Option<String>,
+    /// What each companion activity pill of an upright bar has said last, see `State::activity_news`.
+    told: [Option<String>; 4],
     pub tray_click: Option<(usize, Instant)>,
     pub tray_hover: Option<tray::Hover>,
     /// Apps being started, how many windows each had before, and how many hops are left.
@@ -631,7 +631,7 @@ impl App {
             said: (String::new(), Instant::now()),
             failed: 0,
             unpainted: 0,
-            told: None,
+            told: [None, None, None, None],
             tray_click: None,
             tray_hover: None,
             starting: vec![],
@@ -808,12 +808,15 @@ impl App {
         self.timers.iter().map(|t| t.1).chain(next).min()
     }
 
-    /// The pill of an upright bar says in full what has just begun, before it goes on in short.
+    /// Each companion activity pill of an upright bar says in full what has just begun, before it goes on in short.
     fn tell(&mut self) {
-        let news = self.st.cfg.bar.edge.upright().then(|| self.st.pill_news()).flatten();
-        if news != self.told {
-            self.st.told_until = news.is_some().then(|| Instant::now() + TOLD);
-            self.told = news;
+        let upright = self.st.cfg.bar.edge.upright();
+        for (idx, &island) in Island::ACTIVITIES.iter().enumerate() {
+            let news = upright.then(|| self.st.activity_news(island)).flatten();
+            if news != self.told[idx] {
+                self.st.told_until[idx] = news.is_some().then(|| Instant::now() + TOLD);
+                self.told[idx] = news;
+            }
         }
     }
 
@@ -970,7 +973,10 @@ impl App {
             st.volume_until,
             st.keyboard_until,
             st.song_until,
-            st.told_until,
+            st.told_until[0],
+            st.told_until[1],
+            st.told_until[2],
+            st.told_until[3],
             st.light.map(|l| l.1),
             st.hint.as_ref().map(|h| h.until),
             st.toast.as_ref().and_then(|t| t.until),
@@ -1132,8 +1138,8 @@ impl App {
             // Nothing may change between press and release.
             Tick::Keys if !matches!(self.grab, crate::input::Grab::None) => self.after(Tick::Keys, 140),
             Tick::Keys => {
-                if let Some((monitor, width)) = self.over_music() {
-                    self.st.keys = Some(Keys { monitor, width, hold: false });
+                if let Some((monitor, island, width)) = self.over_music() {
+                    self.st.keys = Some(Keys { monitor, island, width, hold: false });
                     self.dirty |= topic::PILL;
                 }
             }
@@ -1718,10 +1724,10 @@ impl App {
     fn track(&mut self, t: Option<media::Track>) {
         let st = &mut self.st;
         // Whoever points at the pill sees the song, and it is not to jump under the pointer.
-        if let Some(d) = st.song_news(t.as_ref()).filter(|_| st.keys.is_none()) {
+        if let Some(d) = st.song_news(t.as_ref()).filter(|_| st.keys.is_none_or(|k| k.island != Island::ActivityMedia)) {
             st.song_until = Some(Instant::now() + d);
             for s in &self.screens {
-                s.land(Island::Activity, self.motion);
+                s.land(Island::ActivityMedia, self.motion);
             }
         }
         st.silent = t.as_ref().filter(|t| !t.playing).map(|_| st.silent.unwrap_or_else(Instant::now));
@@ -2497,37 +2503,50 @@ impl App {
         let next = self.st.lyrics.as_ref()?.iter().find(|l| l.at > now)?;
         Some(((next.at - now) * 1000.0) as u64 + 5)
     }
-    /// Can music be seen in the companion activity pill of some screen? Next to a game it can, on another one.
+    /// Can music be seen in the companion media pill of some screen? Next to a game it can, on another one.
     fn sees_music(&self) -> bool {
-        self.visible && self.screens.iter().any(|s| s.side.shows(Island::Activity) && self.st.activity() == Some(Pill::Media))
+        self.visible && self.screens.iter().any(|s| s.side.shows(Island::ActivityMedia) && self.st.activity_of(Island::ActivityMedia).is_some())
     }
     /// Whether somebody can see in the pill how far the song is.
     fn progress(&self) -> bool {
         self.st.cfg.pill.progress && self.sees_music()
     }
-    /// The screen where the pointer is on music in the companion activity pill, and how wide that is. On an upright bar
-    /// the companion pill has more to say than there is room for, whatever it is.
-    fn over_music(&self) -> Option<(isize, f32)> {
-        let (win, slot @ Slot::Bar(Island::Activity), _) = self.hover? else { return None };
-        let s = self.screens.iter().find(|s| s.input == win)?;
-        let f = s.surface(slot).filter(|f| f.what == What::Island(Island::Activity))?;
-        let what = self.st.activity()?;
-        if s.edge.upright() {
-            return matches!(what, Pill::Media | Pill::Timer | Pill::Next(..) | Pill::Agents).then(|| (s.m.id, bar::activity_width(&self.st, &self.gfx.shared, s.ctx)));
+    /// The screen where the pointer is on a companion activity pill, which island it is, and how wide that is.
+    /// On an upright bar any companion activity pill has more to say than there is room for.
+    fn over_music(&self) -> Option<(isize, Island, f32)> {
+        let (win, slot @ Slot::Bar(i), _) = self.hover? else { return None };
+        if !i.is_activity() {
+            return None;
         }
-        (self.st.cfg.pill.keys && what == Pill::Media).then_some((s.m.id, f.rect.w))
+        let s = self.screens.iter().find(|s| s.input == win)?;
+        let f = s.surface(slot).filter(|f| f.what == What::Island(i))?;
+        self.st.activity_of(i)?;
+        if s.edge.upright() {
+            return Some((s.m.id, i, bar::activity_width(&self.st, &self.gfx.shared, s.ctx, i)));
+        }
+        (self.st.cfg.pill.keys && i == Island::ActivityMedia).then_some((s.m.id, i, f.rect.w))
     }
     /// Its keys come when the pointer rests there, not when it passes by, and go with it.
     pub fn media_keys(&mut self) {
-        match (self.over_music(), self.st.keys) {
-            (Some(o), Some(k)) if o.0 == k.monitor => {}
-            (None, None) => self.cancel(Tick::Keys),
-            (_, Some(_)) => {
+        match media_keys_step(self.over_music().map(|o| (o.0, o.1)), self.st.keys) {
+            MediaKeysStep::Keep => {}
+            MediaKeysStep::Cancel => self.cancel(Tick::Keys),
+            MediaKeysStep::Clear => {
                 self.st.keys = None;
                 self.dirty |= topic::PILL;
             }
-            (Some(_), None) if !self.waiting(Tick::Keys) => self.after(Tick::Keys, 140),
-            _ => {}
+            MediaKeysStep::Switch => {
+                self.st.keys = None;
+                self.dirty |= topic::PILL;
+                if !self.waiting(Tick::Keys) {
+                    self.after(Tick::Keys, 140);
+                }
+            }
+            MediaKeysStep::Arm => {
+                if !self.waiting(Tick::Keys) {
+                    self.after(Tick::Keys, 140);
+                }
+            }
         }
     }
     /// Show for a moment that something small has changed.
@@ -4466,6 +4485,26 @@ fn pill_has_news(st: &State, monitor: isize, full: bool) -> bool {
     level || (!full || st.cfg.alerts.over_full) && told || !full && (shot || typing)
 }
 
+/// State transition for `App::media_keys` when hover moves across activity islands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MediaKeysStep {
+    Keep,
+    Cancel,
+    Clear,
+    Switch,
+    Arm,
+}
+
+fn media_keys_step(over: Option<(isize, Island)>, keys: Option<Keys>) -> MediaKeysStep {
+    match (over, keys) {
+        (Some((m, i)), Some(k)) if m == k.monitor && i == k.island => MediaKeysStep::Keep,
+        (None, None) => MediaKeysStep::Cancel,
+        (Some(_), Some(_)) => MediaKeysStep::Switch,
+        (None, Some(_)) => MediaKeysStep::Clear,
+        (Some(_), None) => MediaKeysStep::Arm,
+    }
+}
+
 /// Which bar island a newly opened panel anchors to when `from` is not explicitly supplied.
 fn panel_anchor_island(st: &State, what: &What) -> Island {
     match what {
@@ -4473,7 +4512,7 @@ fn panel_anchor_island(st: &State, what: &What) -> Island {
         What::Weather | What::Calendar | What::Quick(_) => Island::Status,
         What::Start if floats(st, what) => Island::Apps,
         What::Windows(_) => Island::Apps,
-        What::Player if st.activity() == Some(Pill::Media) => Island::Activity,
+        What::Player if st.activity_of(Island::ActivityMedia).is_some() => Island::ActivityMedia,
         _ => Island::Pill,
     }
 }
@@ -4734,17 +4773,29 @@ mod tests {
     }
 
     #[test]
-    fn song_news_does_not_peek_idle_main_pill_and_player_anchors_to_activity() {
+    fn song_news_does_not_peek_idle_main_pill_and_player_anchors_to_media_activity() {
         let mut st = State::new(Config::default(), util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        st.timer = Some(crate::state::Timer { ends: Instant::now() + Duration::from_secs(60), total: 60, paused: None, focus: true });
         st.track = Some(crate::state::tests::track("music", true));
         st.song_until = Some(Instant::now() + Duration::from_secs(5));
         assert!(!pill_has_news(&st, 0, false), "song_until should not wake Side::Pill for the idle greeting pill");
-        assert_eq!(panel_anchor_island(&st, &What::Player), Island::Activity);
+        assert_eq!(panel_anchor_island(&st, &What::Player), Island::ActivityMedia);
 
         st.volume_until = Some(Instant::now() + Duration::from_secs(5));
         assert!(pill_has_news(&st, 0, false), "transient volume overlay still wakes Side::Pill");
         st.track = None;
         assert_eq!(panel_anchor_island(&st, &What::Player), Island::Pill);
+    }
+
+    #[test]
+    fn media_keys_switches_cleanly_between_activity_islands() {
+        let media_k = Keys { monitor: 1, island: Island::ActivityMedia, width: 200.0, hold: false };
+        assert_eq!(media_keys_step(Some((1, Island::ActivityMedia)), Some(media_k)), MediaKeysStep::Keep);
+        assert_eq!(media_keys_step(Some((1, Island::ActivityAgents)), Some(media_k)), MediaKeysStep::Switch);
+        assert_eq!(media_keys_step(Some((2, Island::ActivityMedia)), Some(media_k)), MediaKeysStep::Switch);
+        assert_eq!(media_keys_step(None, Some(media_k)), MediaKeysStep::Clear);
+        assert_eq!(media_keys_step(Some((1, Island::ActivityAgents)), None), MediaKeysStep::Arm);
+        assert_eq!(media_keys_step(None, None), MediaKeysStep::Cancel);
     }
 
     #[test]

@@ -812,7 +812,7 @@ fn island_glyph(island: Island) -> char {
         Island::ScreenTime => g::TIMER,
         Island::Wallpaper => g::PICTURE,
         Island::Charge => g::DEVICE,
-        Island::Activity => g::BOLT,
+        Island::ActivityTimer | Island::ActivityMedia | Island::ActivityNext | Island::ActivityAgents => g::BOLT,
         Island::ShowDesktop | Island::Desktops | Island::Gpu => g::SCREEN,
     }
 }
@@ -874,7 +874,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Wallpaper => tr("Wallpaper"),
         Island::Charge => tr("Device charge"),
         Island::ShowDesktop => tr("Show desktop"),
-        Island::Activity => tr("Pill"),
+        Island::ActivityTimer | Island::ActivityMedia | Island::ActivityNext | Island::ActivityAgents => tr("Pill"),
     }
 }
 

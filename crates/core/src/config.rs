@@ -231,11 +231,20 @@ pub enum Island {
     #[serde(rename = "desktop", alias = "show-desktop")]
     ShowDesktop,
     Charge,
-    /// Runtime-only companion island for persistent pill activities; never persisted in config.
-    Activity,
+    /// Runtime-only companion islands for persistent pill activities; never persisted in config.
+    ActivityTimer,
+    ActivityMedia,
+    ActivityNext,
+    ActivityAgents,
 }
 
 impl Island {
+    pub const ACTIVITIES: &'static [Island] = &[
+        Island::ActivityTimer,
+        Island::ActivityMedia,
+        Island::ActivityNext,
+        Island::ActivityAgents,
+    ];
     pub const ALL: &'static [Island] = &[
         Island::Status,
         Island::Pill,
@@ -254,6 +263,18 @@ impl Island {
         Island::ShowDesktop,
         Island::Charge,
     ];
+    pub fn is_activity(self) -> bool {
+        self.activity_index().is_some()
+    }
+    pub fn activity_index(self) -> Option<usize> {
+        match self {
+            Island::ActivityTimer => Some(0),
+            Island::ActivityMedia => Some(1),
+            Island::ActivityNext => Some(2),
+            Island::ActivityAgents => Some(3),
+            _ => None,
+        }
+    }
     /// Those that measure the computer.
     pub fn meter(self) -> bool {
         matches!(self, Island::Memory | Island::Cpu | Island::Gpu | Island::Disk | Island::Network)
@@ -681,7 +702,7 @@ impl Bar {
     /// Show an island in that row, or take it off the bar. A new one joins on the side of the middle, so that
     /// whatever is in the corner stays there. Only the button for the desktop belongs into the corner itself.
     pub fn put(&mut self, i: Island, to: Option<Zone>) {
-        if i == Island::Activity || self.zone(i) == to {
+        if i.is_activity() || self.zone(i) == to {
             return;
         }
         for z in Self::ZONES {
@@ -693,7 +714,7 @@ impl Bar {
     }
     /// Move an island into a row, behind another one there, or to its beginning.
     pub fn move_to(&mut self, i: Island, to: Zone, after: Option<Island>) {
-        if i == Island::Activity {
+        if i.is_activity() {
             return;
         }
         for z in Self::ZONES {
@@ -783,9 +804,11 @@ impl Bar {
         let mut seen = std::collections::HashSet::new();
         // Who puts an island at one end by hand need not take it out of the middle.
         for z in [Zone::Left, Zone::Right, Zone::Middle] {
-            self.row_mut(z).retain(|i| *i != Island::Activity && seen.insert(*i));
+            self.row_mut(z).retain(|i| !i.is_activity() && seen.insert(*i));
         }
-        self.positions.remove(&Island::Activity);
+        for a in Island::ACTIVITIES {
+            self.positions.remove(a);
+        }
         for (must, at) in [(Island::Pill, self.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !seen.contains(&must) {
                 self.order.insert(at.min(self.order.len()), must);
@@ -793,7 +816,7 @@ impl Bar {
         }
         for s in self.screens.values_mut() {
             // The pill is what comes out when the rest of the bar is hidden.
-            s.without.retain(|i| *i != Island::Pill && *i != Island::Activity);
+            s.without.retain(|i| *i != Island::Pill && !i.is_activity());
         }
         self.screens.retain(|_, s| *s != OnScreen::default());
         let (pins, hidden, start) = (&self.pins, &self.hidden_apps, &self.start_pins);
@@ -2286,23 +2309,32 @@ seconds = 0
     }
     #[test]
     fn activity_island_is_runtime_only_and_stripped_on_repair() {
-        assert!(!Island::ALL.contains(&Island::Activity));
-        assert!(!Island::Activity.fixed());
-        assert!(!Island::Activity.meter());
-        let mut bar = Bar::default();
-        bar.left.push(Island::Activity);
-        bar.order.push(Island::Activity);
-        bar.right.push(Island::Activity);
-        bar.positions.insert(Island::Activity, 40);
-        bar.screens.insert("s".into(), OnScreen { off: false, hide: None, without: vec![Island::Activity, Island::Cpu] });
-        bar.repair();
-        assert!(!bar.left.contains(&Island::Activity));
-        assert!(!bar.order.contains(&Island::Activity));
-        assert!(!bar.right.contains(&Island::Activity));
-        assert!(!bar.positions.contains_key(&Island::Activity));
-        assert_eq!(bar.screens["s"].without, vec![Island::Cpu]);
-        bar.put(Island::Activity, Some(Zone::Left));
-        bar.move_to(Island::Activity, Zone::Middle, None);
-        assert_eq!(bar.zone(Island::Activity), None);
+        assert_eq!(Island::ACTIVITIES, &[Island::ActivityTimer, Island::ActivityMedia, Island::ActivityNext, Island::ActivityAgents]);
+        assert!(Island::ALL.iter().all(|i| !i.is_activity() && i.activity_index().is_none()));
+        for (idx, &a) in Island::ACTIVITIES.iter().enumerate() {
+            assert!(!Island::ALL.contains(&a));
+            assert!(!a.fixed());
+            assert!(!a.meter());
+            assert!(a.is_activity());
+            assert_eq!(a.activity_index(), Some(idx));
+            let mut bar = Bar::default();
+            bar.left.push(a);
+            bar.order.push(a);
+            bar.right.push(a);
+            bar.positions.insert(a, 40);
+            bar.screens.insert("s".into(), OnScreen { off: false, hide: None, without: vec![a, Island::Cpu] });
+            bar.repair();
+            assert!(!bar.left.contains(&a));
+            assert!(!bar.order.contains(&a));
+            assert!(!bar.right.contains(&a));
+            assert!(!bar.positions.contains_key(&a));
+            assert_eq!(bar.screens["s"].without, vec![Island::Cpu]);
+            bar.put(a, Some(Zone::Left));
+            bar.move_to(a, Zone::Middle, None);
+            assert_eq!(bar.zone(a), None);
+        }
+        // Legacy unknown "activity" token in hand-edited config is ignored cleanly.
+        let parsed = Config::parse("[bar]\norder = [\"pill\", \"activity\", \"status\", \"apps\"]\n");
+        assert!(parsed.bar.order.iter().all(|i| !i.is_activity()));
     }
 }

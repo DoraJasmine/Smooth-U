@@ -47,13 +47,13 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
         let down = st.cfg.bar.edge.upright()
             && match i {
                 Island::Pill => !st.pill_lies(ctx.monitor),
-                Island::Activity => !st.activity_lies(ctx.monitor),
+                i if i.is_activity() => !st.activity_lies(i, ctx.monitor),
                 _ => true,
             };
         let h = match i {
             Island::Pill if down => PILL_H,
             Island::Pill => pill_height(st, ctx.monitor),
-            Island::Activity => PILL_H,
+            i if i.is_activity() => PILL_H,
             _ => H,
         };
         Flow { ui, sh, c: st.pal, x: 0.0, h, down }
@@ -124,16 +124,16 @@ pub fn pill_slot(st: &State, sh: &Shared) -> f32 {
     brief(&mut f, st, st.pill_rest());
     f.x.ceil()
 }
-/// How much of an upright bar the companion activity pill keeps at rest.
-pub fn activity_slot(st: &State, sh: &Shared) -> f32 {
-    let Some(a) = st.activity() else { return 0.0 };
+/// How much of an upright bar one companion activity pill keeps at rest.
+pub fn activity_slot(st: &State, sh: &Shared, i: Island) -> f32 {
+    let Some(a) = st.activity_of(i) else { return 0.0 };
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: true };
     brief(&mut f, st, a);
     f.x.ceil()
 }
-/// How wide the companion activity pill is when it lies horizontally.
-pub fn activity_width(st: &State, sh: &Shared, ctx: Ctx) -> f32 {
-    let Some(a) = st.activity() else { return 0.0 };
+/// How wide one companion activity pill is when it lies horizontally.
+pub fn activity_width(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> f32 {
+    let Some(a) = st.activity_of(i) else { return 0.0 };
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: PILL_H, down: false };
     says(&mut f, st, ctx, a, 0.0);
     f.x.ceil()
@@ -264,7 +264,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
             Pill::Code => (pair(tr("Copy"), &st.code.as_ref()?.digits), Act::CopyCode),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
-        Island::Activity => Some(match st.activity()? {
+        Island::ActivityTimer | Island::ActivityMedia | Island::ActivityNext | Island::ActivityAgents => Some(match st.activity_of(i)? {
             Pill::Agents => match st.busy_agents()[..] {
                 [a] => (pair(&a.title, doing(a.phase)), Act::Agent(a.id.clone())),
                 [a, ..] if a.by != Maker::T3 => (a.by.name().into(), Act::Agent(a.id.clone())),
@@ -671,14 +671,14 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island, mini: bool) {
     match i {
         Island::Pill if f.down => return brief(f, st, st.pill(ctx.monitor)),
         Island::Pill => return pill(f, st, ctx),
-        Island::Activity if f.down => {
-            if let Some(a) = st.activity() {
+        i if i.is_activity() && f.down => {
+            if let Some(a) = st.activity_of(i) {
                 brief(f, st, a);
             }
             return;
         }
-        Island::Activity => {
-            if let Some(a) = st.activity() {
+        i if i.is_activity() => {
+            if let Some(a) = st.activity_of(i) {
                 says(f, st, ctx, a, 0.0);
             }
             return;
@@ -1402,7 +1402,7 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             f.gap(10.0);
             let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
             let shown = w.clamp(60.0, 210.0);
-            let Some(keys) = st.keys.filter(|k| k.monitor == ctx.monitor && st.cfg.pill.keys) else {
+            let Some(keys) = st.keys.filter(|k| k.monitor == ctx.monitor && k.island == Island::ActivityMedia && st.cfg.pill.keys) else {
                 if singing(st) {
                     f.add(LYRIC.min(ctx.w * 0.16), |ui, r| sung(ui, st, t, r));
                 } else {
@@ -1974,12 +1974,12 @@ mod tests {
                 assert!(h > 0.0 || i == Island::Tray, "{i:?}");
             }
             assert_eq!(size(&st, &sh, ctx, Island::Pill).1, pill_slot(&st, &sh));
-            assert_eq!(size(&st, &sh, ctx, Island::Activity).1, activity_slot(&st, &sh));
+            assert_eq!(size(&st, &sh, ctx, Island::ActivityMedia).1, activity_slot(&st, &sh, Island::ActivityMedia));
             // Pointed at it says all, and is as wide as on a bar that lies.
-            st.keys = Some(Keys { monitor: 0, width: activity_width(&st, &sh, ctx), hold: false });
-            let told = size(&st, &sh, ctx, Island::Activity);
+            st.keys = Some(Keys { monitor: 0, island: Island::ActivityMedia, width: activity_width(&st, &sh, ctx, Island::ActivityMedia), hold: false });
+            let told = size(&st, &sh, ctx, Island::ActivityMedia);
             st.cfg.bar.edge = Edge::Bottom;
-            assert_eq!(told, size(&st, &sh, ctx, Island::Activity));
+            assert_eq!(told, size(&st, &sh, ctx, Island::ActivityMedia));
         }
     }
 
@@ -2051,7 +2051,7 @@ mod tests {
         assert_eq!(super::spaced("AB-12-CD"), "AB-12-CD");
     }
     #[test]
-    fn main_pill_opens_home_while_activity_opens_agent_or_player() {
+    fn main_pill_opens_home_while_each_activity_keeps_its_own_action() {
         use super::*;
         use smooth_core::agents::{Agent, Maker, Phase};
         use smooth_core::config::Agents;
@@ -2060,14 +2060,14 @@ mod tests {
         let mut st = State::new(Default::default(), plain());
         st.cfg.alerts.kettu = Agents::All;
         st.agents = Some(vec![Agent { id: "sess_1".into(), title: "Fix".into(), project: "Smooth-U".into(), run: "1".into(), phase: Phase::Working, by: Maker::Kettu, within: vec![] }]);
-        assert!(matches!(whole(&st, Island::Pill, 0), Some((_, Act::Toggle(What::Home)))));
-        assert!(matches!(whole(&st, Island::Activity, 0), Some((_, Act::Agent(ref id))) if id == "sess_1"));
-        let act_size = size(&st, &sh, ctx, Island::Activity);
-        assert!(act_size.0 > 0.0 && act_size.1 == PILL_H, "{act_size:?}");
-
         st.cfg.pill.player = true;
         st.track = Some(crate::state::tests::track("music", true));
         assert!(matches!(whole(&st, Island::Pill, 0), Some((_, Act::Toggle(What::Home)))));
-        assert!(matches!(whole(&st, Island::Activity, 0), Some((_, Act::Toggle(What::Player)))));
+        assert!(matches!(whole(&st, Island::ActivityAgents, 0), Some((_, Act::Agent(ref id))) if id == "sess_1"));
+        assert!(matches!(whole(&st, Island::ActivityMedia, 0), Some((_, Act::Toggle(What::Player)))));
+        let agent_size = size(&st, &sh, ctx, Island::ActivityAgents);
+        let media_size = size(&st, &sh, ctx, Island::ActivityMedia);
+        assert!(agent_size.0 > 0.0 && agent_size.1 == PILL_H, "{agent_size:?}");
+        assert!(media_size.0 > 0.0 && media_size.1 == PILL_H, "{media_size:?}");
     }
 }

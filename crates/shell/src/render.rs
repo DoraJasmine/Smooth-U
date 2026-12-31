@@ -103,7 +103,8 @@ pub fn run(args: &[String]) -> Result<()> {
         // The pill is as wide as before somebody pointed at it.
         if let Some(k) = st.keys.take() {
             let ctx = Ctx { apps: 0, monitor: k.monitor, w: 1920.0, h: 1080.0 };
-            st.keys = Some(Keys { width: views::bar::pill_width(&st, &gfx.shared, ctx), ..k });
+            let width = if k.island.is_activity() { views::bar::activity_width(&st, &gfx.shared, ctx, k.island) } else { views::bar::pill_width(&st, &gfx.shared, ctx) };
+            st.keys = Some(Keys { width, ..k });
         }
         let out = args.get(1).cloned().unwrap_or("out.png".into());
         // The first pass finds out which pictures are needed.
@@ -554,10 +555,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "code" => {}
                     "music-line" => st.cfg.pill.progress = true,
                     "music-lyrics" => sing(st),
-                    "music-keys" => st.keys = Some(Keys { monitor: 1, width: 0.0, hold: false }),
+                    "music-keys" => st.keys = Some(Keys { monitor: 1, island: Island::ActivityMedia, width: 0.0, hold: false }),
                     "music-long" => {
                         st.track.as_mut()?.title = "Northern Lights over the Old Harbour".into();
-                        st.keys = Some(Keys { monitor: 1, width: 0.0, hold: false });
+                        st.keys = Some(Keys { monitor: 1, island: Island::ActivityMedia, width: 0.0, hold: false });
                     }
                     "music-short" => {
                         st.events.clear();
@@ -565,7 +566,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                         st.agents = None;
                         let t = st.track.as_mut()?;
                         (t.title, t.artist, t.playing, t.can_prev) = ("Lights".into(), "Quiet".into(), false, false);
-                        st.keys = Some(Keys { monitor: 1, width: 0.0, hold: true });
+                        st.keys = Some(Keys { monitor: 1, island: Island::ActivityMedia, width: 0.0, hold: true });
                     }
                     "volume" => st.volume_until = Some(soon),
                     "louder" => (st.volume_until, st.louder) = (Some(soon), st.tasks.iter().find(|t| !t.windows.is_empty()).map(|t| (t.id.clone(), 0.4))),
