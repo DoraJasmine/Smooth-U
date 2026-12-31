@@ -331,9 +331,6 @@ pub fn categorize_app(a: &AppRef<'_>) -> AppCategory {
             "foobar",
             "splayer",
             "potplayer",
-            "vlc",
-            "mpv",
-            "iina",
             "quicktime",
             "bilibili",
             "哔哩哔哩",
@@ -350,7 +347,11 @@ pub fn categorize_app(a: &AppRef<'_>) -> AppCategory {
             "music",
             "音乐",
         ],
-    ) {
+    ) || has_word(&name_low, "vlc")
+        || has_word(&name_low, "mpv")
+        || has_word(&name_low, "iina")
+        || matches!(stem, "vlc" | "mpv" | "iina")
+    {
         return AppCategory::Media;
     }
 
@@ -462,6 +463,14 @@ pub fn categorize_app(a: &AppRef<'_>) -> AppCategory {
             "cc switch",
             "ai session",
             "argus",
+            "ansys",
+            "matlab",
+            "comsol",
+            "labview",
+            "keil",
+            "stm32",
+            "vivado",
+            "quartus",
         ],
     ) || has_word(&name_low, "fork")
         || matches!(stem, "code" | "wt" | "cmd" | "pwsh" | "fork")
@@ -655,11 +664,17 @@ pub fn categorize_app(a: &AppRef<'_>) -> AppCategory {
     AppCategory::Other
 }
 
-/// Categorizes a folded `LibraryItem`. For suites, uses the first non-Other member's category (primary member first).
+/// Categorizes a folded `LibraryItem`. For suites, checks the suite name itself first, then falls back to members.
 pub fn categorize(apps: &[AppRef<'_>], item: &LibraryItem) -> AppCategory {
     match item {
         LibraryItem::App(i) => categorize_app(&apps[*i]),
-        LibraryItem::Suite { members, .. } => members.iter().map(|&i| categorize_app(&apps[i])).find(|&c| c != AppCategory::Other).unwrap_or(AppCategory::Other),
+        LibraryItem::Suite { name, members, .. } => {
+            let by_name = categorize_app(&AppRef { name, ..Default::default() });
+            if by_name != AppCategory::Other {
+                return by_name;
+            }
+            members.iter().map(|&i| categorize_app(&apps[i])).find(|&c| c != AppCategory::Other).unwrap_or(AppCategory::Other)
+        }
     }
 }
 
@@ -792,6 +807,11 @@ mod tests {
         assert_eq!(categorize_app(&app("cmd", "Console", r"C:\Windows\System32\CMD.EXE", "", false)), AppCategory::Dev);
         assert_eq!(categorize_app(&app("tim", "TIM", r"C:\Tencent\TIM\TIM.exe", "", false)), AppCategory::Social);
         assert_eq!(categorize_app(&app("arc", "Arc", r"C:\Arc\Arc.exe", "", false)), AppCategory::Web);
+        assert_eq!(categorize_app(&app("vlc", "VLC media player", r"C:\VLC\vlc.exe", "", false)), AppCategory::Media);
+        let ansys = [app("a1", "ARC Configuration 2023 R1", r"C:\Ansys\rsm\mpv_cfg.exe", "Ansys 2023 R1", false), app("a2", "Workbench 2023 R1", r"C:\Ansys\wb.exe", "Ansys 2023 R1", false)];
+        let items = fold_suites(&ansys, true);
+        assert_eq!(items.len(), 1);
+        assert_eq!(categorize(&ansys, &items[0]), AppCategory::Dev);
     }
 
     #[test]

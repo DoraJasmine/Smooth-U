@@ -142,11 +142,31 @@ fn library_cards(st: &State, all: &[&smooth_platform::apps::App]) -> Vec<Categor
     let rank = usage_rank(st, all);
     library::build_library_with(&refs, true, &rank, cjk_initial)
 }
-/// All apps as a pinyin-sorted list with optional Start Menu folders.
+/// All apps as a pinyin-sorted list with suites/companion tools folded into expandable folder rows.
 fn rows(st: &State) -> Vec<Row> {
     let all = listed(st);
-    let apps: Vec<(&str, &str)> = all.iter().map(|a| (a.name.as_str(), if st.cfg.search.folders { a.folder.as_str() } else { "" })).collect();
-    applist::rows_with(&apps, &st.open_folders, cjk_initial)
+    let refs = app_refs(&all);
+    let items = folded_items(&all);
+    let (mut out, mut last) = (vec![], None);
+    for item in items {
+        let label = item.label(&refs);
+        let l = applist::letter_with(label, cjk_initial).1;
+        if last != Some(l) {
+            last = Some(l);
+            out.push(Row::Letter(l));
+        }
+        match item {
+            LibraryItem::App(at) => out.push(Row::App { at, inside: false }),
+            LibraryItem::Suite { name, members, .. } => {
+                let open = st.open_folders.contains(&name);
+                out.push(Row::Folder { name, count: members.len(), open });
+                if open {
+                    out.extend(members.into_iter().map(|at| Row::App { at, inside: true }));
+                }
+            }
+        }
+    }
+    out
 }
 fn row_height(r: &Row) -> f32 {
     if matches!(r, Row::Letter(_)) {
@@ -624,20 +644,23 @@ fn draw_library_item_tile(ui: &mut Ui, r: Rect, all: &[&smooth_platform::apps::A
 }
 
 fn draw_category_card(ui: &mut Ui, card_r: Rect, all: &[&smooth_platform::apps::App], card: &CategoryCard) {
-    if !ui.p.sees(card_r.inset(-4.0, -4.0)) {
-        return;
-    }
+    // Always register every spot regardless of strip culling, because `surface.rs` keeps the spots from the last painted strip.
+    let visible = ui.p.sees(card_r.inset(-4.0, -4.0));
     let c = ui.c;
-    ui.group_card(card_r, 16.0);
+    if visible {
+        ui.group_card(card_r, 16.0);
+    }
     let mut inner = card_r.inset(10.0, 8.0);
     let head = inner.cut_top(26.0);
     let title = tr(card.category.key());
     let s = ui.spot(head.inset(-4.0, -2.0), title, 10.0, Act::StartDrill(Some(StartDrill::Category(card.category))));
     s.detail = card.items.len().to_string();
-    let count_w = ui.p.measure(&card.items.len().to_string(), 11.5, 400) + 8.0;
-    let mut hr = head;
-    ui.right(&card.items.len().to_string(), hr.cut_right(count_w), 11.5, 400, c.faint);
-    ui.text(title, hr, 13.0, 600, c.text);
+    if visible {
+        let count_w = ui.p.measure(&card.items.len().to_string(), 11.5, 400) + 8.0;
+        let mut hr = head;
+        ui.right(&card.items.len().to_string(), hr.cut_right(count_w), 11.5, 400, c.faint);
+        ui.text(title, hr, 13.0, 600, c.text);
+    }
 
     inner.cut_top(4.0);
     let row_h = inner.h / 2.0;
@@ -653,14 +676,18 @@ fn draw_category_card(ui: &mut Ui, card_r: Rect, all: &[&smooth_platform::apps::
             LibraryItem::App(i) => {
                 let app = all[*i];
                 ui.spot(q, &app.name, 12.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
-                app_icon(ui, icon, &app.id);
-                ui.center(&app.name, label_r, 11.0, 400, c.text);
+                if visible {
+                    app_icon(ui, icon, &app.id);
+                    ui.center(&app.name, label_r, 11.0, 400, c.text);
+                }
             }
             LibraryItem::Suite { id, name, members } => {
                 let s = ui.spot(q, name, 12.0, Act::StartDrill(Some(StartDrill::Suite { category: Some(card.category), id: id.clone(), name: name.clone() })));
                 s.detail = format!("{} · {}", tr("Suite"), members.len());
-                folder_icon(ui, icon, members.iter().map(|&i| all[i].id.as_str()));
-                ui.center(name, label_r, 11.0, 400, c.text);
+                if visible {
+                    folder_icon(ui, icon, members.iter().map(|&i| all[i].id.as_str()));
+                    ui.center(name, label_r, 11.0, 400, c.text);
+                }
             }
         }
     };
@@ -678,8 +705,10 @@ fn draw_category_card(ui: &mut Ui, card_r: Rect, all: &[&smooth_platform::apps::
         let more = format!("+{}", card.items.len() - 3);
         let s = ui.spot(q, title, 12.0, Act::StartDrill(Some(StartDrill::Category(card.category))));
         s.detail = more.clone();
-        folder_icon(ui, icon, card.items[3..].iter().map(|it| all[it.first_index()].id.as_str()));
-        ui.center(&more, label_r, 11.0, 600, c.dim);
+        if visible {
+            folder_icon(ui, icon, card.items[3..].iter().map(|it| all[it.first_index()].id.as_str()));
+            ui.center(&more, label_r, 11.0, 600, c.dim);
+        }
     }
 }
 
@@ -987,6 +1016,44 @@ mod tests {
         let drills = out.spots.iter().filter(|s| matches!(s.act, Act::StartDrill(Some(StartDrill::Category(AppCategory::Dev))))).count();
         assert_eq!(launches, 3, "top 3 dev apps should launch directly");
         assert!(drills >= 2, "header and +N overflow cluster should drill into Dev category");
+    }
+
+    #[test]
+    fn category_card_spots_survive_lower_strip_paint_and_list_folds_suites_even_with_legacy_config() {
+        let mut st = state(Config::default());
+        st.cfg.search.folders = false; // legacy config from v0.7.0
+        st.start_tab = StartTab::Library;
+        st.cfg.search.apps_as = AppsAs::Library;
+        st.apps = vec![
+            smooth_platform::apps::App { id: "a1".into(), name: "Anaconda Prompt".into(), folder: "Anaconda (MiniConda)".into(), shared: true, ..Default::default() },
+            smooth_platform::apps::App { id: "a2".into(), name: "Anaconda PowerShell Prompt".into(), folder: "Anaconda (MiniConda)".into(), shared: true, ..Default::default() },
+            app("code", "Visual Studio Code"),
+            app("edge", "Microsoft Edge"),
+            app("wx", "微信"),
+            app("qqm", "QQ音乐"),
+            app("bl", "Blender"),
+            app("steam:1", "Game"),
+            app("calc", "Calculator"),
+            app("misc", "CustomTool"),
+        ];
+        // Simulate painting ONLY a lower scrolled strip (y shifted by -420) like `surface.rs` strip 1.
+        let h = crate::ui::tests::Easel::new();
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+        let out = h.draw(&st, ctx, (640.0, 260.0), |ui| {
+            let mut inner_spots = vec![];
+            ui.p.inner(rect(0.0, -420.0, 640.0, 700.0), |p| {
+                let mut sub = Ui::new(p, ui.st, ui.ctx);
+                body(&mut sub);
+                inner_spots = sub.done().spots;
+            });
+            ui.out.spots = inner_spots;
+        });
+        assert!(out.spots.iter().any(|s| matches!(s.act, Act::StartDrill(Some(StartDrill::Category(AppCategory::Dev))))), "top-row Dev card spot must survive lower strip paint");
+        assert!(out.spots.iter().any(|s| matches!(&s.act, Act::Launch(id) if id == "code")), "top-row app launch spot must survive lower strip paint");
+
+        // List view also folds suites even when legacy `folders = false`.
+        let list_rows = rows(&st);
+        assert!(list_rows.iter().any(|r| matches!(r, Row::Folder { name, count: 2, .. } if name == "Anaconda (MiniConda)")));
     }
 
     #[test]
