@@ -25,6 +25,7 @@ const CARD_RADIUS: f32 = 16.0;
 const NAV_RADIUS: f32 = 10.0;
 const ROW_MIN_H: f32 = 45.0;
 const ROW_SUB_MIN_H: f32 = 58.0;
+type ToggleItem<'a> = (&'a str, &'a str, bool, fn(&mut Config));
 
 fn page(p: Page) -> (char, &'static str) {
     match p {
@@ -355,6 +356,7 @@ impl List<'_, '_, '_> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn paint_text(&self, q: Rect, title: &str, sub: &str, title_h: f32, sub_h: f32, w: f32, weight: u16, sub_color: Color) {
         let c = self.ui.c;
         if sub.is_empty() {
@@ -425,7 +427,7 @@ impl List<'_, '_, '_> {
 
     /// Compact 2-column grid of boolean switches inside a grouped card.
     /// Falls back to individual rows during search so every toggle stays independently searchable.
-    fn toggle_grid(&mut self, items: &[(&str, &str, bool, fn(&mut Config))]) {
+    fn toggle_grid(&mut self, items: &[ToggleItem<'_>]) {
         if self.find.is_some() {
             for (title, sub, on, f) in items {
                 self.toggle(title, sub, *on, *f);
@@ -462,19 +464,6 @@ impl List<'_, '_, '_> {
     fn slider(&mut self, title: &str, sub: &str, place: f32, to: Slide) {
         if let Some(q) = self.row(title, sub, 224.0) {
             self.ui.slider(rect(q.right() - 216.0, q.cy() - 14.0, 216.0, 28.0), place, None, title, to);
-        }
-    }
-    fn sponsorship(&mut self) {
-        let links = [("爱发电", "https://ifdian.net/a/Walifun"), ("Ko-fi", "https://ko-fi.com/walifun"), (tr("Sponsors"), "https://smoothu.walifun.com")];
-        let widths = links.map(|(label, _)| (self.ui.p.measure(label, 13., 600) + 28.).max(80.));
-        let title = tr("Support the author");
-        let Some(mut row) = self.row(title, "", widths.iter().sum::<f32>() + 16.) else { return };
-        for ((label, url), w) in links.into_iter().zip(widths).rev() {
-            let button = row.cut_right(w).center(w, 32.);
-            let spot = self.ui.button(button, None, label, Kind::Normal, Act::Url(url.into()));
-            spot.detail = title.into();
-            spot.tip = Some(url.into());
-            row.cut_right(8.);
         }
     }
     fn performance_notice(&mut self) {
@@ -1350,7 +1339,7 @@ fn bar(l: &mut List) {
             );
         }
         let ends = if cfg.bar.edge.upright() { tr("Maximised windows end beside it") } else { tr("Maximised windows end above it") };
-        let mut flags: Vec<(&str, &str, bool, fn(&mut Config))> = vec![];
+        let mut flags: Vec<ToggleItem<'_>> = vec![];
         if !cfg.bar.edge.upright() || finding {
             flags.push((tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true));
         }
@@ -2498,13 +2487,7 @@ fn about(l: &mut List) {
         l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
     });
 
-    if !cfg!(target_arch = "aarch64") {
-        l.note(crate::update::sources());
-    }
-
-    l.card_group(tr("Support the author"), |l| {
-        l.sponsorship();
-    });
+    l.note(crate::update::sources());
 
     l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
 

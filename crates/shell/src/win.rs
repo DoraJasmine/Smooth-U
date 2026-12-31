@@ -161,11 +161,7 @@ pub const STRIP: u32 = WM_APP + 2;
 
 fn queue(q: &mut VecDeque<Ev>, e: Ev) {
     match (&e, q.back_mut()) {
-        (Ev::Move(a, ..), Some(Ev::Move(b, ..)))
-        | (Ev::Touch(a, Touch::Move, ..), Some(Ev::Touch(b, Touch::Move, ..)))
-        | (Ev::WindowMoved(a, ..), Some(Ev::WindowMoved(b, ..)))
-            if a == b =>
-        {
+        (Ev::Move(a, ..), Some(Ev::Move(b, ..))) | (Ev::Touch(a, Touch::Move, ..), Some(Ev::Touch(b, Touch::Move, ..))) | (Ev::WindowMoved(a, ..), Some(Ev::WindowMoved(b, ..))) if a == b => {
             q.pop_back();
         }
         // Painted once for all the small steps that have come together, but turning back is a step of its own.
@@ -622,20 +618,8 @@ pub fn settings_window(title: &str, x: i32, y: i32, w: i32, h: i32, dark: bool) 
     use windows::Win32::UI::Controls::MARGINS;
     unsafe {
         let hi = GetModuleHandleW(None)?;
-        let h = CreateWindowExW(
-            WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW,
-            SETTINGS_CLASS,
-            &HSTRING::from(title),
-            WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU,
-            x,
-            y,
-            w,
-            h,
-            None,
-            None,
-            Some(hi.into()),
-            None,
-        )?;
+        let h =
+            CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW, SETTINGS_CLASS, &HSTRING::from(title), WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU, x, y, w, h, None, None, Some(hi.into()), None)?;
         let margins = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
         let _ = DwmExtendFrameIntoClientArea(h, &margins);
         let corner = DWMWCP_ROUND;
@@ -984,13 +968,6 @@ mod tests {
         queue(&mut q, Ev::WindowMoved(42, 30, 40));
         queue(&mut q, Ev::WindowDpi(42, 144, (100, 200, 960, 640)));
         queue(&mut q, Ev::WindowClose(42));
-        assert_eq!(
-            q.into_iter().collect::<Vec<_>>(),
-            vec![
-                Ev::WindowMoved(42, 30, 40),
-                Ev::WindowDpi(42, 144, (100, 200, 960, 640)),
-                Ev::WindowClose(42),
-            ]
-        );
+        assert_eq!(q.into_iter().collect::<Vec<_>>(), vec![Ev::WindowMoved(42, 30, 40), Ev::WindowDpi(42, 144, (100, 200, 960, 640)), Ev::WindowClose(42),]);
     }
 }

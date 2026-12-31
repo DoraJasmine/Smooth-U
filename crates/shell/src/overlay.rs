@@ -85,11 +85,7 @@ pub fn arrange(st: &State, sh: &Shared, ctx: &mut Ctx, open: Option<&Panel>, gro
     }
     let places = layout::islands(st, sh, ctx, grown);
     let Some(p) = open else { return places };
-    let lying: Vec<Rect> = places
-        .iter()
-        .filter(|x| x.0 == Island::Pill && st.pill_lies(ctx.monitor) || x.0.is_activity() && st.activity_lies(x.0, ctx.monitor))
-        .map(|x| x.1)
-        .collect();
+    let lying: Vec<Rect> = places.iter().filter(|x| x.0 == Island::Pill && st.pill_lies(ctx.monitor) || x.0.is_activity() && st.activity_lies(x.0, ctx.monitor)).map(|x| x.1).collect();
     if lying.is_empty() {
         return places;
     }

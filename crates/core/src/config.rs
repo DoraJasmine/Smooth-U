@@ -239,12 +239,7 @@ pub enum Island {
 }
 
 impl Island {
-    pub const ACTIVITIES: &'static [Island] = &[
-        Island::ActivityTimer,
-        Island::ActivityMedia,
-        Island::ActivityNext,
-        Island::ActivityAgents,
-    ];
+    pub const ACTIVITIES: &'static [Island] = &[Island::ActivityTimer, Island::ActivityMedia, Island::ActivityNext, Island::ActivityAgents];
     pub const ALL: &'static [Island] = &[
         Island::Status,
         Island::Pill,

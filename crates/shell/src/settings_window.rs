@@ -94,11 +94,7 @@ impl MonitorSync {
         let next_pos = initial_pos(Some(self.pos), (px_w, px_h), m);
         let moved = next_pos != self.pos;
         let resized = (scale - self.scale).abs() > 1e-4 || (px_w, px_h) != self.px_size;
-        let changed = moved
-            || resized
-            || m.id != self.monitor
-            || (m.w, m.h) != self.monitor_size
-            || (m.scale - self.monitor_scale).abs() > 1e-4;
+        let changed = moved || resized || m.id != self.monitor || (m.w, m.h) != self.monitor_size || (m.scale - self.monitor_scale).abs() > 1e-4;
         self.monitor = m.id;
         self.monitor_size = (m.w, m.h);
         self.monitor_scale = m.scale;
@@ -147,17 +143,7 @@ impl SettingsWindow {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn inside(
-        gfx: &Rc<Gfx>,
-        st: &State,
-        motion: Motion,
-        m: &Monitor,
-        page: Page,
-        hwnd: isize,
-        host: bool,
-        pos: (i32, i32),
-        (scale, w, h, px_w, px_h): (f32, f32, f32, i32, i32),
-    ) -> Result<Self> {
+    fn inside(gfx: &Rc<Gfx>, st: &State, motion: Motion, m: &Monitor, page: Page, hwnd: isize, host: bool, pos: (i32, i32), (scale, w, h, px_w, px_h): (f32, f32, f32, i32, i32)) -> Result<Self> {
         let c = &gfx.compositor;
         let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(smooth_platform::util::hwnd(hwnd), false)? };
         let root = c.CreateContainerVisual()?;
@@ -223,10 +209,7 @@ impl SettingsWindow {
 
     /// Fill the entire client rect and match Windows 11's native `DWMWCP_ROUND` corner radius.
     fn window_shape(px_size: (i32, i32), monitor_scale: f32) -> Shape {
-        Shape {
-            rect: rect(0.0, 0.0, px_size.0 as f32, px_size.1 as f32),
-            radius: (DWM_ROUND_RADIUS * monitor_scale).round(),
-        }
+        Shape { rect: rect(0.0, 0.0, px_size.0 as f32, px_size.1 as f32), radius: (DWM_ROUND_RADIUS * monitor_scale).round() }
     }
 
     fn origin(&self) -> (i32, i32) {
@@ -262,10 +245,7 @@ impl SettingsWindow {
         let popup_rect = |p: &Panel, is_menu: bool| -> Rect {
             let s = views::size(st, &sh, self.ctx, &p.what);
             let at = if is_menu {
-                (
-                    if st.rtl { p.from.x - s.0 } else { p.from.x },
-                    if p.from.y + s.1 > bounds.1 - POPUP_MARGIN { p.from.y - s.1 } else { p.from.y },
-                )
+                (if st.rtl { p.from.x - s.0 } else { p.from.x }, if p.from.y + s.1 > bounds.1 - POPUP_MARGIN { p.from.y - s.1 } else { p.from.y })
             } else {
                 let above_y = p.from.y - s.1 - POPUP_MARGIN;
                 let y = if above_y >= POPUP_MARGIN { above_y } else { p.from.bottom() + POPUP_MARGIN };
@@ -274,11 +254,7 @@ impl SettingsWindow {
             clamp_popup(at, s, bounds)
         };
 
-        let slots = [
-            (&mut self.menu, menu, true, (st.rtl as u8 as f32, 0.0)),
-            (&mut self.tip, tip, false, (0.5, 1.0)),
-            (&mut self.picker, picker, false, (0.5, 1.0)),
-        ];
+        let slots = [(&mut self.menu, menu, true, (st.rtl as u8 as f32, 0.0)), (&mut self.tip, tip, false, (0.5, 1.0)), (&mut self.picker, picker, false, (0.5, 1.0))];
         for (slot, want, is_menu, anchor) in slots {
             match (slot.as_mut(), want) {
                 (Some(s), Some(p)) => {
@@ -606,15 +582,8 @@ mod tests {
 
     #[test]
     fn sync_monitor_updates_size_and_scale_when_same_monitor_shrinks() {
-        let mut state = MonitorSync {
-            monitor: 1,
-            monitor_size: (1920, 1080),
-            monitor_scale: 1.0,
-            pos: (950, 400),
-            scale: 1.0,
-            logical_size: (views::settings::W, views::settings::H),
-            px_size: (920, 660),
-        };
+        let mut state =
+            MonitorSync { monitor: 1, monitor_size: (1920, 1080), monitor_scale: 1.0, pos: (950, 400), scale: 1.0, logical_size: (views::settings::W, views::settings::H), px_size: (920, 660) };
         // Same monitor id (1) shrinks from 1920x1080 @ 100% to 800x600 @ 125%.
         let shrunk = mon(0, 0, 800, 600, 1.25);
         let (changed, place_without_resize) = state.sync_monitor(100.0, &shrunk);

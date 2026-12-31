@@ -90,19 +90,7 @@ fn route_host(win: isize, settings_hwnd: Option<isize>, screen_index: Option<usi
 
 /// Fields rendered inside `SettingsWindow` (disjoint from Overlay fields).
 fn is_settings_field(f: Field) -> bool {
-    matches!(
-        f,
-        Field::Find
-            | Field::Name
-            | Field::Words
-            | Field::Engine
-            | Field::Github
-            | Field::KettuUrl
-            | Field::Limits
-            | Field::Town
-            | Field::Calendar
-            | Field::Program
-    )
+    matches!(f, Field::Find | Field::Name | Field::Words | Field::Engine | Field::Github | Field::KettuUrl | Field::Limits | Field::Town | Field::Calendar | Field::Program)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -191,11 +179,7 @@ impl App {
     fn settings_active(&self) -> bool {
         let Some(h) = self.settings_hwnd() else { return false };
         wins::foreground() == h
-            || (self.shown.panel.is_none()
-                && self.shown.menu.is_none()
-                && (self.settings_menu.is_some()
-                    || self.focus.is_some_and(|f| f.0 == h)
-                    || self.st.field.is_some_and(is_settings_field)))
+            || (self.shown.panel.is_none() && self.shown.menu.is_none() && (self.settings_menu.is_some() || self.focus.is_some_and(|f| f.0 == h) || self.st.field.is_some_and(is_settings_field)))
     }
 
     fn front_host(&self) -> Option<(Host, Slot)> {
@@ -3100,30 +3084,10 @@ mod tests {
 
     #[test]
     fn settings_fields_are_disjoint_from_overlay_fields() {
-        for f in [
-            Field::Find,
-            Field::Name,
-            Field::Words,
-            Field::Engine,
-            Field::Github,
-            Field::KettuUrl,
-            Field::Limits,
-            Field::Town,
-            Field::Calendar,
-            Field::Program,
-        ] {
+        for f in [Field::Find, Field::Name, Field::Words, Field::Engine, Field::Github, Field::KettuUrl, Field::Limits, Field::Town, Field::Calendar, Field::Program] {
             assert!(is_settings_field(f), "{f:?} should be a Settings field");
         }
-        for f in [
-            Field::Search,
-            Field::FolderName,
-            Field::Todo,
-            Field::Agenda,
-            Field::Timer,
-            Field::WifiPassword,
-            Field::Filter,
-            Field::Clips,
-        ] {
+        for f in [Field::Search, Field::FolderName, Field::Todo, Field::Agenda, Field::Timer, Field::WifiPassword, Field::Filter, Field::Clips] {
             assert!(!is_settings_field(f), "{f:?} should be an Overlay field");
         }
     }

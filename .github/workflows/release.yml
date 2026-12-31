@@ -77,11 +77,16 @@ jobs:
           path: out
       - run: test -s x64.sha256 && cat *.sha256 > SHA256SUMS.txt && sha256sum LICENSE >> SHA256SUMS.txt && sha256sum --check --strict SHA256SUMS.txt
         working-directory: out
-      - name: Sign the mirror manifest
+      - name: Sign the mirror manifest (when signing key is configured)
         shell: pwsh
         env:
           SMOOTH_U_UPDATE_SIGNING_KEY: ${{ secrets.SMOOTH_U_UPDATE_SIGNING_KEY }}
-        run: ./scripts/mirror/sign.ps1 -Tag $env:TAG
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:SMOOTH_U_UPDATE_SIGNING_KEY)) {
+            Write-Host "SMOOTH_U_UPDATE_SIGNING_KEY not configured; skipping mirror manifest signing."
+          } else {
+            ./scripts/mirror/sign.ps1 -Tag $env:TAG
+          }
       - name: Attest build provenance
         uses: actions/attest@v4
         with:
@@ -90,4 +95,6 @@ jobs:
             out/Smooth-U*.zip
       - run: |
           if gh release view "$TAG" >/dev/null 2>&1; then exit 0; fi
-          gh release create "$TAG" out/update.json out/Smooth-U*.exe out/Smooth-U*.zip out/LICENSE out/SHA256SUMS.txt --verify-tag --title "Smooth U ${TAG#v}" --notes-file out/notes.md
+          assets=(out/Smooth-U*.exe out/Smooth-U*.zip out/LICENSE out/SHA256SUMS.txt)
+          if [ -f out/update.json ]; then assets=(out/update.json "${assets[@]}"); fi
+          gh release create "$TAG" "${assets[@]}" --verify-tag --title "Smooth U ${TAG#v}" --notes-file out/notes.md

@@ -2462,9 +2462,7 @@ impl App {
     fn lyrics(&mut self) {
         let song = self.st.music().filter(|t| self.st.cfg.pill.lyrics && t.duration > 0.0);
         let found = song.and_then(|t| Some((self.songs.get(&song_key(t))?, t.duration)));
-        let lines = found.and_then(|(all, length)| {
-            Some(lyrics::pick(all.as_ref()?, length).map_or_else(|| [].into(), |s| localize_lyrics(&s.lines, smooth_core::i18n::language_code())))
-        });
+        let lines = found.and_then(|(all, length)| Some(lyrics::pick(all.as_ref()?, length).map_or_else(|| [].into(), |s| localize_lyrics(&s.lines, smooth_core::i18n::language_code()))));
         let wish = song.filter(|t| found.is_none() && t.playing && !self.run.hands_off).map(song_key).unwrap_or_default();
         if wish != self.wish {
             self.cancel(Tick::Lyrics);
@@ -4610,11 +4608,7 @@ fn settings_active_effect(active: bool, field: Option<Field>, overlay_open: bool
     if active {
         SettingsActiveEffect { close_window: false, close_menu: false, clear_field: false }
     } else {
-        SettingsActiveEffect {
-            close_window: false,
-            close_menu: true,
-            clear_field: !overlay_open || field.is_some_and(is_settings_field),
-        }
+        SettingsActiveEffect { close_window: false, close_menu: true, clear_field: !overlay_open || field.is_some_and(is_settings_field) }
     }
 }
 
@@ -4812,11 +4806,7 @@ mod tests {
     #[test]
     fn localize_lyrics_simplifies_only_for_zh_cn() {
         use std::sync::Arc;
-        let raw: Arc<[lyrics::Line]> = [
-            lyrics::Line { at: 12.5, text: "他比較溫柔".into() },
-            lyrics::Line { at: 18.0, text: "".into() },
-        ]
-        .into();
+        let raw: Arc<[lyrics::Line]> = [lyrics::Line { at: 12.5, text: "他比較溫柔".into() }, lyrics::Line { at: 18.0, text: "".into() }].into();
         let zh_cn = localize_lyrics(&raw, "zh-cn");
         assert_eq!(zh_cn[0], lyrics::Line { at: 12.5, text: "他比较温柔".into() });
         assert_eq!(zh_cn[1], lyrics::Line { at: 18.0, text: "".into() });
@@ -4839,27 +4829,12 @@ mod tests {
 
     #[test]
     fn settings_deactivate_clears_menu_and_field_without_closing_window() {
-        assert_eq!(
-            settings_active_effect(false, Some(Field::Find), false),
-            SettingsActiveEffect { close_window: false, close_menu: true, clear_field: true }
-        );
-        assert_eq!(
-            settings_active_effect(false, None, false),
-            SettingsActiveEffect { close_window: false, close_menu: true, clear_field: true }
-        );
+        assert_eq!(settings_active_effect(false, Some(Field::Find), false), SettingsActiveEffect { close_window: false, close_menu: true, clear_field: true });
+        assert_eq!(settings_active_effect(false, None, false), SettingsActiveEffect { close_window: false, close_menu: true, clear_field: true });
         // Losing focus on Settings must not clobber a field owned by an open overlay panel (e.g. Start).
-        assert_eq!(
-            settings_active_effect(false, Some(Field::Search), true),
-            SettingsActiveEffect { close_window: false, close_menu: true, clear_field: false }
-        );
-        assert_eq!(
-            settings_active_effect(false, Some(Field::Name), true),
-            SettingsActiveEffect { close_window: false, close_menu: true, clear_field: true }
-        );
-        assert_eq!(
-            settings_active_effect(true, Some(Field::Find), false),
-            SettingsActiveEffect { close_window: false, close_menu: false, clear_field: false }
-        );
+        assert_eq!(settings_active_effect(false, Some(Field::Search), true), SettingsActiveEffect { close_window: false, close_menu: true, clear_field: false });
+        assert_eq!(settings_active_effect(false, Some(Field::Name), true), SettingsActiveEffect { close_window: false, close_menu: true, clear_field: true });
+        assert_eq!(settings_active_effect(true, Some(Field::Find), false), SettingsActiveEffect { close_window: false, close_menu: false, clear_field: false });
     }
 
     #[test]

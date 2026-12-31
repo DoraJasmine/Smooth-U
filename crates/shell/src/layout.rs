@@ -176,7 +176,7 @@ fn lay_pill(st: &State, sh: &Shared, ctx: Ctx, all: &mut Vec<(Island, Rect)>) {
         None => {}
     }
 }
-fn lay_activity(st: &State, sh: &Shared, ctx: Ctx, island: Island, all: &mut Vec<(Island, Rect)>) {
+fn lay_activity(st: &State, sh: &Shared, ctx: Ctx, island: Island, all: &mut [(Island, Rect)]) {
     let (edge, screen, margin) = (st.cfg.bar.edge, (ctx.w, ctx.h), st.cfg.bar.distance);
     let (len, deep) = edge.turn(bar::size(st, sh, ctx, island));
     if let Some((_, r)) = all.iter_mut().find(|p| p.0 == island) {

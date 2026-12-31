@@ -1527,10 +1527,8 @@ impl State {
             Island::ActivityTimer => self.timer.is_some().then_some(Pill::Timer),
             Island::ActivityMedia => {
                 let t = self.music()?;
-                let active = self.song_until.is_some_and(|u| u > now)
-                    || t.playing
-                    || self.keys.is_some_and(|k| k.hold && k.island == Island::ActivityMedia)
-                    || self.gives_way().is_none_or(|u| u > now);
+                let active =
+                    self.song_until.is_some_and(|u| u > now) || t.playing || self.keys.is_some_and(|k| k.hold && k.island == Island::ActivityMedia) || self.gives_way().is_none_or(|u| u > now);
                 active.then_some(Pill::Media)
             }
             Island::ActivityNext => self.next_event().map(|(start, title)| Pill::Next(start, title.into())),
@@ -2072,10 +2070,7 @@ pub mod tests {
         st.track = Some(track("music", true));
         assert_eq!(st.active_activities().collect::<Vec<_>>(), vec![Island::ActivityMedia, Island::ActivityNext, Island::ActivityAgents]);
         st.timer = Some(Timer { ends: Instant::now() + Duration::from_secs(60), total: 60, paused: None, focus: true });
-        assert_eq!(
-            st.active_activities().collect::<Vec<_>>(),
-            vec![Island::ActivityTimer, Island::ActivityMedia, Island::ActivityNext, Island::ActivityAgents]
-        );
+        assert_eq!(st.active_activities().collect::<Vec<_>>(), vec![Island::ActivityTimer, Island::ActivityMedia, Island::ActivityNext, Island::ActivityAgents]);
         assert_eq!(st.pill(0), Pill::Idle);
     }
     #[test]
