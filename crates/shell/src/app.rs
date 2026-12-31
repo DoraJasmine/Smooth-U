@@ -2244,6 +2244,7 @@ impl App {
         smooth_core::i18n::set_typed(&util::typed_languages());
         self.region();
         self.st.rtl = smooth_core::i18n::rtl();
+        self.lyrics();
         let cfg = &self.st.cfg;
         let dark = match cfg.look.theme {
             Theme::Dark => true,
@@ -2461,7 +2462,9 @@ impl App {
     fn lyrics(&mut self) {
         let song = self.st.music().filter(|t| self.st.cfg.pill.lyrics && t.duration > 0.0);
         let found = song.and_then(|t| Some((self.songs.get(&song_key(t))?, t.duration)));
-        let lines = found.and_then(|(all, length)| Some(lyrics::pick(all.as_ref()?, length).map_or_else(|| [].into(), |s| s.lines.clone())));
+        let lines = found.and_then(|(all, length)| {
+            Some(lyrics::pick(all.as_ref()?, length).map_or_else(|| [].into(), |s| localize_lyrics(&s.lines, smooth_core::i18n::language_code())))
+        });
         let wish = song.filter(|t| found.is_none() && t.playing && !self.run.hands_off).map(song_key).unwrap_or_default();
         if wish != self.wish {
             self.cancel(Tick::Lyrics);
@@ -4505,6 +4508,14 @@ fn media_keys_step(over: Option<(isize, Island)>, keys: Option<Keys>) -> MediaKe
     }
 }
 
+/// Converts fetched lyrics to Simplified Chinese when the UI language is `zh-cn`.
+fn localize_lyrics(lines: &std::sync::Arc<[lyrics::Line]>, lang: &str) -> std::sync::Arc<[lyrics::Line]> {
+    if lang != "zh-cn" {
+        return lines.clone();
+    }
+    lines.iter().map(|l| lyrics::Line { at: l.at, text: util::simplify_chinese(&l.text) }).collect()
+}
+
 /// Which bar island a newly opened panel anchors to when `from` is not explicitly supplied.
 fn panel_anchor_island(st: &State, what: &What) -> Island {
     match what {
@@ -4796,6 +4807,23 @@ mod tests {
         assert_eq!(media_keys_step(None, Some(media_k)), MediaKeysStep::Clear);
         assert_eq!(media_keys_step(Some((1, Island::ActivityAgents)), None), MediaKeysStep::Arm);
         assert_eq!(media_keys_step(None, None), MediaKeysStep::Cancel);
+    }
+
+    #[test]
+    fn localize_lyrics_simplifies_only_for_zh_cn() {
+        use std::sync::Arc;
+        let raw: Arc<[lyrics::Line]> = [
+            lyrics::Line { at: 12.5, text: "他比較溫柔".into() },
+            lyrics::Line { at: 18.0, text: "".into() },
+        ]
+        .into();
+        let zh_cn = localize_lyrics(&raw, "zh-cn");
+        assert_eq!(zh_cn[0], lyrics::Line { at: 12.5, text: "他比较温柔".into() });
+        assert_eq!(zh_cn[1], lyrics::Line { at: 18.0, text: "".into() });
+        let zh_tw = localize_lyrics(&raw, "zh-tw");
+        let en = localize_lyrics(&raw, "en");
+        assert!(Arc::ptr_eq(&zh_tw, &raw));
+        assert!(Arc::ptr_eq(&en, &raw));
     }
 
     #[test]

@@ -723,6 +723,26 @@ pub mod session {
     }
 }
 
+/// Maps Traditional Chinese characters to Simplified Chinese using Windows NLS, leaving other scripts intact.
+pub fn simplify_chinese(s: &str) -> String {
+    if s.is_ascii() {
+        return s.to_owned();
+    }
+    let src: Vec<u16> = s.encode_utf16().collect();
+    unsafe {
+        let len = LCMapStringEx(w!("zh-CN"), LCMAP_SIMPLIFIED_CHINESE, &src, None, None, None, LPARAM(0));
+        if len <= 0 {
+            return s.to_owned();
+        }
+        let mut dst = vec![0u16; len as usize];
+        let written = LCMapStringEx(w!("zh-CN"), LCMAP_SIMPLIFIED_CHINESE, &src, Some(&mut dst), None, None, LPARAM(0));
+        if written <= 0 {
+            return s.to_owned();
+        }
+        String::from_utf16_lossy(&dst[..written as usize])
+    }
+}
+
 /// Hand memory that was freed, but kept at hand by the heaps, back to the system.
 pub fn give_back() {
     use windows::Win32::System::Memory::*;
@@ -776,5 +796,12 @@ mod tests {
     #[test]
     fn sums() {
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+    #[test]
+    fn simplifies_traditional_chinese_and_keeps_other_text() {
+        assert_eq!(super::simplify_chinese("他比較溫柔"), "他比较温柔");
+        assert_eq!(super::simplify_chinese("軌跡 – 周杰倫"), "轨迹 – 周杰伦");
+        assert_eq!(super::simplify_chinese("Hello, world! 123"), "Hello, world! 123");
+        assert_eq!(super::simplify_chinese(""), "");
     }
 }
