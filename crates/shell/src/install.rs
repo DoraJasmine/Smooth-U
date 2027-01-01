@@ -22,8 +22,11 @@ type Done = windows::core::Result<()>;
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Task Manager's switch for it.
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Smooth U";
-const REMOVE_INNO: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Smooth U_is1";
+const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Smooth-I";
+const REMOVE_INNO: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Smooth-I_is1";
+const OLD_APP: &str = "Smooth U";
+const OLD_REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Smooth U";
+const OLD_REMOVE_INNO: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Smooth U_is1";
 
 fn exe() -> PathBuf {
     std::env::current_exe().unwrap_or_default()
@@ -50,12 +53,15 @@ fn folder(var: &str, rest: &str) -> PathBuf {
     PathBuf::from(std::env::var_os(var).unwrap_or_default()).join(rest)
 }
 fn home() -> PathBuf {
-    folder("LOCALAPPDATA", r"Programs\Smooth U")
+    folder("LOCALAPPDATA", r"Programs\Smooth-I")
 }
 fn target() -> PathBuf {
-    home().join("Smooth U.exe")
+    home().join("Smooth-I.exe")
 }
 fn shortcut() -> PathBuf {
+    folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Smooth-I.lnk")
+}
+fn old_shortcut() -> PathBuf {
     folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Smooth U.lnk")
 }
 fn same_path(a: &Path, b: &Path) -> bool {
@@ -72,7 +78,7 @@ fn same_path(a: &Path, b: &Path) -> bool {
 fn stop(file: &Path) -> Done {
     if let Some(pid) = call(Call::Quit) {
         if !crate::guard::ended(pid, Duration::from_secs(10)) {
-            return Err(wrong(tr("Smooth U is still running")));
+            return Err(wrong(tr("Smooth-I is still running")));
         }
     }
     for _ in 0..60 {
@@ -81,7 +87,7 @@ fn stop(file: &Path) -> Done {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    Err(wrong(tr("Smooth U is still running")))
+    Err(wrong(tr("Smooth-I is still running")))
 }
 
 /// Whether this is the installed copy, and not one that runs from where it was downloaded to.
@@ -126,9 +132,13 @@ pub fn install() -> Done {
     if !same_path(&from, &to) {
         startup::relocate(&to)?;
         // From now on Windows starts the installed copy, not the downloaded one.
-        if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
+        if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() || util::reg_text(HKEY_CURRENT_USER, RUN, OLD_APP).is_some() {
             util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\""))?;
+            util::reg_delete(HKEY_CURRENT_USER, RUN, OLD_APP);
         }
+        util::reg_delete_tree(HKEY_CURRENT_USER, OLD_REMOVE);
+        util::reg_delete_tree(HKEY_CURRENT_USER, OLD_REMOVE_INNO);
+        let _ = std::fs::remove_file(old_shortcut());
         let spawn = |flags: u32| Command::new(&to).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(flags).spawn();
         let base = CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0;
         spawn(base | CREATE_BREAKAWAY_FROM_JOB.0).or_else(|_| spawn(base)).map_err(wrong)?;
@@ -180,7 +190,7 @@ pub fn prepare_uninstall() {
 /// Undo all of it. Settings and lists are deleted only when the user says so.
 pub fn uninstall() -> Done {
     let ask = |text: &str, kind| unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(APP), kind | MB_SETFOREGROUND) };
-    if ask(tr("Remove Smooth U from this computer?"), MB_YESNO | MB_ICONQUESTION) != IDYES {
+    if ask(tr("Remove Smooth-I from this computer?"), MB_YESNO | MB_ICONQUESTION) != IDYES {
         return Ok(());
     }
     let to = target();
@@ -192,7 +202,7 @@ pub fn uninstall() -> Done {
     } else if ours {
         smooth_core::store::forget(&util::data_dir());
     }
-    ask(tr("Smooth U has been removed."), MB_OK | MB_ICONINFORMATION);
+    ask(tr("Smooth-I has been removed."), MB_OK | MB_ICONINFORMATION);
     if same_path(&exe(), &to) {
         // A running program cannot delete itself, so a command does it a moment later:
         // this one file, and its folder if nothing else is in it.
@@ -210,7 +220,7 @@ pub fn failed(e: &Error) {
         return eprintln!("{e}");
     }
     unsafe {
-        MessageBoxW(None, &HSTRING::from(e.message()), w!("Smooth U"), MB_OK | MB_ICONERROR);
+        MessageBoxW(None, &HSTRING::from(e.message()), w!("Smooth-I"), MB_OK | MB_ICONERROR);
     }
 }
 
@@ -361,16 +371,16 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn target_uses_smooth_u_filename() {
-        assert_eq!(target().file_name().and_then(|s| s.to_str()), Some("Smooth U.exe"));
+    fn target_uses_smooth_i_filename() {
+        assert_eq!(target().file_name().and_then(|s| s.to_str()), Some("Smooth-I.exe"));
     }
 
     #[test]
     fn same_path_ignores_case_slashes_and_verbatim_prefix() {
-        let a = Path::new(r"C:\Users\Dora\AppData\Local\Programs\Smooth U\Smooth U.exe");
-        let b = Path::new(r"c:/users/dora/appdata/local/programs/smooth u/smooth u.exe");
-        let c = Path::new(r"\\?\C:\Users\Dora\AppData\Local\Programs\Smooth U\Smooth U.exe");
-        let d = Path::new(r"C:\Users\Dora\AppData\Local\Programs\Smooth U\smooth.exe");
+        let a = Path::new(r"C:\Users\Dora\AppData\Local\Programs\Smooth-I\Smooth-I.exe");
+        let b = Path::new(r"c:/users/dora/appdata/local/programs/smooth-i/smooth-i.exe");
+        let c = Path::new(r"\\?\C:\Users\Dora\AppData\Local\Programs\Smooth-I\Smooth-I.exe");
+        let d = Path::new(r"C:\Users\Dora\AppData\Local\Programs\Smooth-I\smooth.exe");
         assert!(same_path(a, b));
         assert!(same_path(a, c));
         assert!(!same_path(a, d));

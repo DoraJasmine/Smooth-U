@@ -90,7 +90,7 @@ pub fn draw(ui: &mut Ui, step: u8) {
                 let q = r.inset(pad, 0.0);
                 let lbl = tr("Install");
                 let bw = (ui.p.measure(lbl, 13.0, 600) + 28.0).max(76.0);
-                ui.text(tr("Install Smooth U"), rect(q.x, q.y + 7.0, q.w - bw - 12.0, 20.0), 13.5, 600, c.text);
+                ui.text(tr("Install Smooth-I"), rect(q.x, q.y + 7.0, q.w - bw - 12.0, 20.0), 13.5, 600, c.text);
                 ui.text(tr("Copies it to your programs and adds it to Start and to Installed apps"), rect(q.x, q.y + 27.0, q.w - bw - 12.0, 18.0), 12.0, 400, c.dim);
                 ui.button(rect(q.right() - bw, r.cy() - 16.0, bw, 32.0), None, lbl, Kind::Normal, Act::Install);
             }

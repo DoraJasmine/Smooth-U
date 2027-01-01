@@ -1089,7 +1089,7 @@ fn general(l: &mut List) {
     });
     l.card_group("Windows", |l| {
         if !st.installed {
-            l.button(tr("Install Smooth U"), tr("Copies it to your programs and adds it to Start and to Installed apps"), tr("Install"), Act::Install);
+            l.button(tr("Install Smooth-I"), tr("Copies it to your programs and adds it to Start and to Installed apps"), tr("Install"), Act::Install);
         }
         use crate::install::Startup;
         let options = [(tr("No startup"), Startup::Off), (tr("Standard startup"), Startup::Normal), (tr("Fast startup"), Startup::Fast)];
@@ -2152,9 +2152,9 @@ fn asked(o: Outcome, who: Who) -> String {
         Outcome::Missing if who == Who::Claude => tr("Claude Code was not found on this computer"),
         Outcome::Missing => tr("Codex was not found on this computer"),
         Outcome::Old => tr("Your Claude Code is too old for this. Please update it"),
-        Outcome::Silent => return tr("{} did not answer. Smooth U will try again").replace("{}", if who == Who::Claude { "Claude Code" } else { "Codex" }),
+        Outcome::Silent => return tr("{} did not answer. Smooth-I will try again").replace("{}", if who == Who::Claude { "Claude Code" } else { "Codex" }),
         Outcome::Nothing => tr("It named no limits. Is it up to date and signed in with a plan?"),
-        Outcome::Spent => tr("Stopped until Smooth U restarts, as asking was not free"),
+        Outcome::Spent => tr("Stopped until Smooth-I restarts, as asking was not free"),
     }
     .into()
 }
@@ -2437,7 +2437,7 @@ fn privacy(l: &mut List) {
         );
     });
     l.note(tr("There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
-    l.note(tr("Login codes are forgotten when Smooth U closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
+    l.note(tr("Login codes are forgotten when Smooth-I closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
 
     l.card_group(tr("Your data"), |l| {
         l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
@@ -2481,7 +2481,7 @@ fn about(l: &mut List) {
             let last = u.looked.map_or(String::new(), |t| tr("looked at {}").replace("{}", &st.clock(minutes(t))));
             let sub = match (&u.stage, u.newer()) {
                 (Stage::Fetching(_) | Stage::Ready, _) => format!("{ver} · {}", tr("Fetching the new version")),
-                (_, Some(r)) => format!("{ver} · {}", tr("Smooth U {} is here").replace("{}", &r.version.to_string())),
+                (_, Some(r)) => format!("{ver} · {}", tr("Smooth-I {} is here").replace("{}", &r.version.to_string())),
                 (Stage::Looking, _) => format!("{ver} · {}", tr("Looking for a new version…")),
                 (Stage::Failed(e), _) => format!("{ver} · {e}"),
                 (Stage::Rest, None) if u.looked.is_some() => format!("{ver} · {} · {last}", tr("This is the newest version")),

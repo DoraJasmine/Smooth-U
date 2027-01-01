@@ -4,12 +4,12 @@ fn main() {
     let mut r = winresource::WindowsResource::new();
     r.set_icon("res/smooth.ico")
         .set_manifest_file("res/smooth.manifest")
-        .set("ProductName", "Smooth U")
-        .set("FileDescription", "Smooth U")
+        .set("ProductName", "Smooth-I")
+        .set("FileDescription", "Smooth-I")
         .set("CompanyName", "Smooth contributors")
-        .set("OriginalFilename", "Smooth U.exe")
-        .set("InternalName", "Smooth U")
-        .set("LegalCopyright", "Smooth contributors and Smooth U contributors, GPL-3.0");
+        .set("OriginalFilename", "Smooth-I.exe")
+        .set("InternalName", "Smooth-I")
+        .set("LegalCopyright", "Smooth contributors, Smooth U contributors, and Smooth-I contributors, GPL-3.0");
     if let Err(e) = r.compile() {
         // The program works without it, for those who build without the resource compiler.
         println!("cargo:warning=no icon: {e}");

@@ -54,13 +54,42 @@ pub fn take(p: PWSTR) -> String {
     }
 }
 
-/// `%LOCALAPPDATA%\Smooth`, or `SMOOTH_HOME` for tests and portable use.
+/// `%LOCALAPPDATA%\Smooth-I`, or `SMOOTH_HOME` for tests and portable use.
+/// Migrates existing data from `%LOCALAPPDATA%\Smooth U` on first run while keeping the old folder as a backup.
 pub fn data_dir() -> PathBuf {
     if let Some(p) = std::env::var_os("SMOOTH_HOME") {
         return p.into();
     }
+    static MIGRATED: std::sync::Once = std::sync::Once::new();
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join(smooth_core::APP)
+    let target = base.join(smooth_core::APP);
+    MIGRATED.call_once(|| {
+        let _ = migrate_dir(&base.join("Smooth U"), &target);
+    });
+    target
+}
+
+/// Copy a legacy data directory into `dst` only when `dst` does not exist yet.
+fn migrate_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if dst.exists() || !src.is_dir() {
+        return Ok(());
+    }
+    copy_tree(src, dst)
+}
+
+fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if from.is_dir() {
+            copy_tree(&from, &to)?;
+        } else {
+            let _ = std::fs::copy(&from, &to);
+        }
+    }
+    Ok(())
 }
 
 pub fn now() -> i64 {
@@ -876,5 +905,27 @@ mod tests {
             }
         }
         assert!(gbk4_checked > 100, "expected GBK/4 test coverage, checked {gbk4_checked}");
+    }
+    #[test]
+    fn migrate_dir_copies_once_without_deleting_source_or_overwriting_target() {
+        let base = std::env::temp_dir().join(format!("smooth-i-migrate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let src = base.join("Smooth U");
+        let dst = base.join("Smooth-I");
+        std::fs::create_dir_all(src.join("calendars")).unwrap();
+        std::fs::write(src.join("config.toml"), "ok = true").unwrap();
+        std::fs::write(src.join("calendars").join("a.ics"), "VCALENDAR").unwrap();
+
+        super::migrate_dir(&src, &dst).unwrap();
+        assert_eq!(std::fs::read_to_string(dst.join("config.toml")).unwrap(), "ok = true");
+        assert_eq!(std::fs::read_to_string(dst.join("calendars").join("a.ics")).unwrap(), "VCALENDAR");
+        assert!(src.join("config.toml").exists());
+
+        // Existing destination must not be overwritten.
+        std::fs::write(dst.join("config.toml"), "ok = false").unwrap();
+        super::migrate_dir(&src, &dst).unwrap();
+        assert_eq!(std::fs::read_to_string(dst.join("config.toml")).unwrap(), "ok = false");
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -6,14 +6,14 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $binary = Join-Path $repoRoot 'target\release\smooth.exe'
 $Destination = (New-Item -ItemType Directory -Path $Destination -Force).FullName
-$file = if ($Architecture -eq 'arm64') { 'Smooth-U-arm64.exe' } else { 'Smooth-U.exe' }
+$file = if ($Architecture -eq 'arm64') { 'Smooth-I-arm64.exe' } else { 'Smooth-I.exe' }
 $asset = Join-Path $Destination $file
-$archive = Join-Path $Destination "Smooth-U-$Architecture.zip"
+$archive = Join-Path $Destination "Smooth-I-$Architecture.zip"
 Copy-Item -LiteralPath $binary -Destination $asset -Force
 if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
 $zip = [IO.Compression.ZipFile]::Open($archive, [IO.Compression.ZipArchiveMode]::Create)
 try {
-    $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $asset, 'Smooth U/Smooth U.exe', [IO.Compression.CompressionLevel]::Optimal)
+    $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $asset, 'Smooth-I/Smooth-I.exe', [IO.Compression.CompressionLevel]::Optimal)
 } finally {
     $zip.Dispose()
 }
@@ -41,7 +41,7 @@ if ($iscc) {
         throw 'Could not find workspace version in Cargo.toml'
     }
     $version = $Matches[1]
-    $setupBase = "Smooth-U-Setup-$Architecture"
+    $setupBase = "Smooth-I-Setup-$Architecture"
     $iss = Join-Path $PSScriptRoot 'installer.iss'
     & $iscc /Q "/DAppVersion=$version" "/DAppArch=$Architecture" "/DSourceExe=$asset" "/DOutputDir=$Destination" "/DOutputBase=$setupBase" "/DRepoRoot=$repoRoot" $iss
     if ($LASTEXITCODE -ne 0) {

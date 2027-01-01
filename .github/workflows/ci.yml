@@ -45,5 +45,5 @@ jobs:
       - run: target\release\smooth.exe --version
       - uses: actions/upload-artifact@v4
         with:
-          name: Smooth-U-${{ matrix.arch }}
+          name: Smooth-I-${{ matrix.arch }}
           path: target/release/smooth.exe
