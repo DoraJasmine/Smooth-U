@@ -2375,14 +2375,17 @@ fn feeds(l: &mut List) {
     let cfg = &st.cfg;
     l.card_group(tr("Weather"), |l| {
         match &cfg.weather.town {
-            Some(t) => l.button(&t.name, &t.region, tr("Remove"), Act::Set(Rc::new(|c| c.weather.town = None))),
+            Some(t) => {
+                l.button(&t.name, &t.region, tr("Remove"), Act::Set(Rc::new(|c| c.weather.town = None)));
+                l.button(tr("Where I am"), tr("Asks Windows for your city, district and street"), tr("Refresh"), Act::Here);
+            }
             None => {
                 l.field(tr("Town"), tr("Weather comes from Open-Meteo once you choose one"), Field::Town, tr("Search for a town"));
                 for t in st.towns.iter().take(6) {
                     l.button(&t.name, &t.region, tr("Choose"), Act::Town(t.clone()));
                 }
                 if st.towns.is_empty() {
-                    l.button(tr("Where I am"), tr("Asks Windows once, to about a kilometre"), tr("Choose"), Act::Here);
+                    l.button(tr("Where I am"), tr("Asks Windows for your city, district and street"), tr("Choose"), Act::Here);
                 }
             }
         }

@@ -293,12 +293,19 @@ fn weather(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(w) = &st.weather else { return };
     let town = st.cfg.weather.town.as_ref().map_or("", |t| t.name.as_str());
+    let region = st.cfg.weather.town.as_ref().map_or("", |t| t.region.as_str());
     let mut h = a.cut_top(64.0);
     ui.p.text(sky_glyph(w.sky, w.day), h.cut_left(60.0), Ui::style(42.0, 400, c.text, smooth_compose::Align::Left));
     h.cut_left(8.0);
     ui.text(&degrees(st, w.temp), h.cut_left(84.0), 38.0, 600, c.text);
-    ui.right(town, rect(h.x, h.y + 10.0, h.w, 22.0), 15.0, 600, c.text);
-    ui.right(sky_name(w.sky), rect(h.x, h.y + 32.0, h.w, 18.0), 12.5, 400, c.dim);
+    if region.is_empty() {
+        ui.right(town, rect(h.x, h.y + 10.0, h.w, 22.0), 15.0, 600, c.text);
+        ui.right(sky_name(w.sky), rect(h.x, h.y + 32.0, h.w, 18.0), 12.5, 400, c.dim);
+    } else {
+        ui.right(town, rect(h.x, h.y + 2.0, h.w, 21.0), 15.0, 600, c.text);
+        ui.right(region, rect(h.x, h.y + 23.0, h.w, 17.0), 11.5, 400, c.faint);
+        ui.right(sky_name(w.sky), rect(h.x, h.y + 41.0, h.w, 18.0), 12.5, 400, c.dim);
+    }
     a.cut_top(8.0);
     let fahrenheit = st.cfg.weather.units == Units::Fahrenheit;
     let mut facts = vec![

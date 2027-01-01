@@ -676,6 +676,7 @@ Weather comes from Open-Meteo once you choose one = 選擇城市後，會從 Ope
 Search for a town = 搜尋城市
 Where I am = 我的位置
 Asks Windows once, to about a kilometre = 僅向 Windows 詢問一次，精確到約一公里
+Asks Windows for your city, district and street = 透過 Windows 定位偵測所在城市、區域和街道
 Windows does not tell where you are = Windows 未提供你的位置
 Choose = 選擇
 Units = 單位

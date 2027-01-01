@@ -113,8 +113,8 @@ pub enum Msg {
     Files(String, Vec<os::files::Hit>),
     Weather(u64, Option<Weather>),
     Towns(u64, Vec<Town>),
-    /// Latitude and longitude of this computer, if Windows tells.
-    Here(u64, Option<(f64, f64)>),
+    /// Resolved location of this computer, if Windows tells; flag is true for silent background refreshes.
+    Here(u64, Option<Town>, bool),
     Events(u64, Vec<Event>),
     Github(u64, Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
@@ -502,8 +502,31 @@ pub fn towns(link: &Link, name: &str) {
     });
 }
 pub fn here(link: &Link) {
+    here_with(link, false);
+}
+/// Re-resolve Windows location quietly in the background (used to upgrade an old unnamed entry).
+pub fn here_silent(link: &Link) {
+    here_with(link, true);
+}
+fn here_with(link: &Link, silent: bool) {
+    let lang = smooth_core::i18n::language_code();
     let (link, turn) = (link.clone(), TOWNS.next());
-    thread("here", move || link.send(Msg::Here(turn, os::place::here().ok())));
+    thread("here", move || {
+        let found = os::place::here_exact().ok().map(|(lat, lon)| resolve_place(lat, lon, lang));
+        link.send(Msg::Here(turn, found, silent));
+    });
+}
+fn resolve_place(lat: f64, lon: f64, lang: &str) -> Town {
+    let (stored_lat, stored_lon) = (os::place::coarse(lat), os::place::coarse(lon));
+    let nominatim = format!("https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat={lat:.5}&lon={lon:.5}&zoom=18&accept-language={lang}&addressdetails=1");
+    if let Some(t) = os::web::get(&nominatim).ok().and_then(|j| feeds::place_from_nominatim(&j, stored_lat, stored_lon)) {
+        return t;
+    }
+    let bdc = format!("https://api.bigdatacloud.net/data/reverse-geocode-client?latitude={lat:.5}&longitude={lon:.5}&localityLanguage={lang}");
+    if let Some(t) = os::web::get(&bdc).ok().and_then(|j| feeds::place_from_bigdatacloud(&j, stored_lat, stored_lon)) {
+        return t;
+    }
+    Town { name: smooth_core::i18n::tr("Where I am").into(), region: String::new(), lat: stored_lat, lon: stored_lon }
 }
 /// Calendars from last year to next year; a calendar that cannot be fetched keeps its last copy.
 pub fn calendars(link: &Link, urls: Vec<String>) {

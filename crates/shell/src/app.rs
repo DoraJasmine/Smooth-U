@@ -468,6 +468,8 @@ pub struct App {
     /// When the settings file was written that we know.
     config_at: Option<SystemTime>,
     devices: Devices,
+    /// Whether we already tried once this session to upgrade an old unnamed "Where I am" entry.
+    resolved_here: bool,
     /// About updates, from one run to the next.
     memory: Memory,
     /// The pins the order of the apps was made for.
@@ -477,6 +479,10 @@ pub struct App {
 
 pub fn file(name: &str) -> PathBuf {
     util::data_dir().join(name)
+}
+
+fn is_unresolved_here(t: &smooth_core::feeds::Town) -> bool {
+    t.region.is_empty() && (t.name == tr("Where I am") || t.name == "Where I am")
 }
 
 fn written(path: &Path) -> Option<SystemTime> {
@@ -652,6 +658,7 @@ impl App {
             apps_again: vec![],
             config_at,
             devices: Devices { watched: false, fresh: false, next: Instant::now() },
+            resolved_here: false,
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
             quit: false,
@@ -1206,6 +1213,10 @@ impl App {
             Tick::Weather => {
                 if let Some(t) = &self.st.cfg.weather.town {
                     jobs::weather(&self.link, t, self.st.cfg.weather.air);
+                    if !self.resolved_here && is_unresolved_here(t) {
+                        self.resolved_here = true;
+                        jobs::here_silent(&self.link);
+                    }
                     self.after(Tick::Weather, 30 * 60_000);
                 }
             }
@@ -2087,7 +2098,7 @@ impl App {
             }
             Msg::Words(found) => self.words(found),
             Msg::Weather(turn, _) if !jobs::WEATHER.counts(turn) => {}
-            Msg::Towns(turn, _) | Msg::Here(turn, _) if !jobs::TOWNS.counts(turn) => {}
+            Msg::Towns(turn, _) | Msg::Here(turn, ..) if !jobs::TOWNS.counts(turn) => {}
             Msg::Events(turn, _) if !jobs::CALENDARS.counts(turn) => {}
             Msg::Github(turn, _) if !jobs::GITHUB.counts(turn) => {}
             Msg::Weather(_, w) => match w {
@@ -2098,11 +2109,14 @@ impl App {
                 // Perhaps there is no network yet.
                 None => self.later(Tick::Weather, 60_000),
             },
-            Msg::Here(_, Some((lat, lon))) => {
-                let town = smooth_core::feeds::Town { name: tr("Where I am").into(), region: String::new(), lat, lon };
-                self.set(|c| c.weather.town = Some(town));
+            Msg::Here(_, Some(town), _) => {
+                let keep_old = st.cfg.weather.town.as_ref().is_some_and(|old| is_unresolved_here(&town) && !is_unresolved_here(old) && old.lat == town.lat && old.lon == town.lon);
+                if !keep_old && st.cfg.weather.town.as_ref() != Some(&town) {
+                    self.set(|c| c.weather.town = Some(town));
+                }
             }
-            Msg::Here(..) => self.say(tr("Windows does not tell where you are"), tr("Allow location access for desktop apps")),
+            Msg::Here(_, None, false) => self.say(tr("Windows does not tell where you are"), tr("Allow location access for desktop apps")),
+            Msg::Here(_, None, true) => {}
             Msg::Towns(_, v) => {
                 st.towns = v;
                 self.dirty |= topic::VIEW;
@@ -4234,12 +4248,17 @@ impl App {
         }
         self.st.stash.most = Some(now.feeds.remember);
         if was.weather.town != now.weather.town {
-            self.st.weather = None;
-            self.st.towns.clear();
-            // What is still on its way is about the town before.
-            jobs::WEATHER.next();
-            jobs::TOWNS.next();
-            self.later(Tick::Weather, 0);
+            let moved = was.weather.town.as_ref().zip(now.weather.town.as_ref()).is_none_or(|(a, b)| a.lat != b.lat || a.lon != b.lon);
+            if moved {
+                self.st.weather = None;
+                self.st.towns.clear();
+                // What is still on its way is about the town before.
+                jobs::WEATHER.next();
+                jobs::TOWNS.next();
+                self.later(Tick::Weather, 0);
+            } else {
+                self.dirty |= topic::WEATHER | topic::VIEW;
+            }
         }
         if was.weather.air != now.weather.air {
             self.later(Tick::Weather, 0);

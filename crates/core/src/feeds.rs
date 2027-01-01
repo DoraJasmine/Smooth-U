@@ -44,6 +44,95 @@ pub fn towns(json: &str, typed: &str) -> Vec<Town> {
     all.into_iter().map(|t| t.1).collect()
 }
 
+/// Join non-empty, distinct location parts with ` · `.
+fn join_parts(parts: &[&str], skip: &[&str]) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for p in parts.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        if !skip.contains(&p) && !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out.join(" · ")
+}
+
+/// Parse OpenStreetMap Nominatim's reverse-geocoding answer into a `Town`:
+/// `name` holds the city, `region` holds the district, subdistrict/street, and road.
+pub fn place_from_nominatim(json: &str, lat: f64, lon: f64) -> Option<Town> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let a = v.get("address").and_then(Value::as_object);
+    let field = |k: &str| a.and_then(|m| m.get(k)).and_then(Value::as_str).map(str::trim).unwrap_or("");
+    let first = |keys: &[&str]| keys.iter().map(|k| field(k)).find(|s| !s.is_empty()).unwrap_or("");
+
+    let road = first(&["road", "pedestrian", "street", "footway"]);
+    let code = field("country_code").to_ascii_lowercase();
+    let is_zh = matches!(code.as_str(), "cn" | "hk" | "mo" | "tw");
+
+    let (city, district, subdistrict) = if is_zh {
+        let country = field("country");
+        let display = v.get("display_name").and_then(Value::as_str).unwrap_or("");
+        let parts: Vec<&str> = display.split(',').map(str::trim).filter(|p| !p.is_empty() && *p != country && !p.chars().all(|c| c.is_ascii_digit())).collect();
+        let has_zh_admin = parts.iter().any(|p| p.ends_with('市') || p.ends_with('区') || p.ends_with('县') || p.ends_with("街道"));
+        if has_zh_admin {
+            let pick_rev = |pred: &dyn Fn(&str) -> bool| parts.iter().rev().copied().find(|p| pred(p)).unwrap_or("");
+            let is_city = |p: &str| p.ends_with('市') || p.ends_with("自治州") || p.ends_with("地区") || p.ends_with('盟');
+            let city = {
+                let c = pick_rev(&is_city);
+                if !c.is_empty() {
+                    c
+                } else {
+                    let s = field("state");
+                    if !s.is_empty() {
+                        s
+                    } else {
+                        first(&["city", "town", "village"])
+                    }
+                }
+            };
+            let skip_district = |p: &str| p == city || p == "首都功能核心区" || p == "市辖区" || p.ends_with("特别行政区") || p.ends_with("行政区") || p.ends_with("自治区");
+            let district = {
+                let d = pick_rev(&|p| (p.ends_with('区') || p.ends_with('县') || p.ends_with('旗')) && !skip_district(p));
+                if !d.is_empty() {
+                    d
+                } else {
+                    // County-level city under a prefecture-level city (e.g. 昆山市 under 苏州市).
+                    pick_rev(&|p| p.ends_with('市') && !skip_district(p))
+                }
+            };
+            let subdistrict = {
+                let s = pick_rev(&|p| (p.ends_with("街道") || p.ends_with('镇') || p.ends_with('乡') || p.ends_with("苏木")) && p != city && p != district);
+                if !s.is_empty() {
+                    s
+                } else {
+                    first(&["suburb", "town", "village", "neighbourhood", "quarter"])
+                }
+            };
+            (city, district, subdistrict)
+        } else {
+            (first(&["city", "town", "village", "municipality", "county", "state"]), first(&["city_district", "district", "borough", "suburb", "neighbourhood", "quarter"]), "")
+        }
+    } else {
+        (first(&["city", "town", "village", "municipality", "county", "state"]), first(&["city_district", "district", "borough", "suburb", "neighbourhood", "quarter"]), "")
+    };
+
+    let name = [city, district, subdistrict, road, field("state")].into_iter().find(|s| !s.is_empty())?;
+    let mut region = join_parts(&[district, subdistrict, road], &[name]);
+    if region.is_empty() {
+        region = join_parts(&[field("state")], &[name]);
+    }
+    Some(Town { name: name.to_string(), region, lat, lon })
+}
+
+/// Parse BigDataCloud's free reverse-geocoding answer (fallback when Nominatim is unavailable).
+pub fn place_from_bigdatacloud(json: &str, lat: f64, lon: f64) -> Option<Town> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::trim).unwrap_or("");
+    let (city, locality, state) = (s("city"), s("locality"), s("principalSubdivision"));
+    let name = [city, state, locality].into_iter().find(|x| !x.is_empty())?;
+    let region = join_parts(&[locality], &[name]);
+    let region = if region.is_empty() { join_parts(&[state], &[name]) } else { region };
+    Some(Town { name: name.to_string(), region, lat, lon })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sky {
     Clear,
@@ -422,5 +511,45 @@ mod tests {
     #[test]
     fn reads_steam() {
         assert_eq!(vdf("\"AppState\"\n{\n\t\"appid\"\t\t\"322170\"\n\t\"name\"\t\t\"Geometry Dash\"\n}", "name"), ["Geometry Dash"]);
+    }
+    #[test]
+    fn resolves_chinese_and_global_places_from_nominatim() {
+        let sh = r#"{"display_name":"延安东路, 均乐社区, 南京东路街道, 上海市, 黄浦区, 上海市, 200021, 中国","address":{"road":"延安东路","quarter":"均乐社区","suburb":"南京东路街道","city":"上海市","state":"上海市","country":"中国","country_code":"cn"}}"#;
+        let t = place_from_nominatim(sh, 31.23, 121.47).unwrap();
+        assert_eq!((t.name.as_str(), t.region.as_str()), ("上海市", "黄浦区 · 南京东路街道 · 延安东路"));
+
+        let bj = r#"{"display_name":"台基厂头条14号院-10号院, 台基厂头条, 台基厂社区, 东华门街道, 首都功能核心区, 东城区, 北京市, 100010, 中国","address":{"road":"台基厂头条","suburb":"东华门街道","city":"东城区","country":"中国","country_code":"cn"}}"#;
+        let t = place_from_nominatim(bj, 39.9, 116.41).unwrap();
+        assert_eq!((t.name.as_str(), t.region.as_str()), ("北京市", "东城区 · 东华门街道 · 台基厂头条"));
+
+        let sz = r#"{"display_name":"深南大道, 福中社区, 莲花街道, 福田区, 深圳市, 广东省, 518000, 中国","address":{"road":"深南大道","quarter":"福中社区","suburb":"莲花街道","city":"福田区","state":"广东省","country":"中国","country_code":"cn"}}"#;
+        let t = place_from_nominatim(sz, 22.54, 114.06).unwrap();
+        assert_eq!((t.name.as_str(), t.region.as_str()), ("深圳市", "福田区 · 莲花街道 · 深南大道"));
+
+        let hz = r#"{"display_name":"天水街道, 拱墅区, 杭州市, 浙江省, 310006, 中国","address":{"suburb":"天水街道","city":"拱墅区","state":"浙江省","country":"中国","country_code":"cn"}}"#;
+        let t = place_from_nominatim(hz, 30.27, 120.16).unwrap();
+        assert_eq!((t.name.as_str(), t.region.as_str()), ("杭州市", "拱墅区 · 天水街道"));
+
+        let ks = r#"{"display_name":"前进中路, 玉山镇, 昆山市, 苏州市, 江苏省, 215300, 中国","address":{"road":"前进中路","country":"中国","country_code":"cn"}}"#;
+        let t = place_from_nominatim(ks, 31.38, 120.98).unwrap();
+        assert_eq!((t.name.as_str(), t.region.as_str()), ("苏州市", "昆山市 · 玉山镇 · 前进中路"));
+
+        let london = r#"{"display_name":"Charing Cross, Covent Garden, City of Westminster, England, United Kingdom","address":{"road":"Charing Cross","suburb":"Covent Garden","city":"City of Westminster","state":"England","country":"United Kingdom","country_code":"gb"}}"#;
+        let t = place_from_nominatim(london, 51.51, -0.13).unwrap();
+        assert_eq!((t.name.as_str(), t.region.as_str()), ("City of Westminster", "Covent Garden · Charing Cross"));
+
+        assert!(place_from_nominatim("{}", 0.0, 0.0).is_none());
+    }
+    #[test]
+    fn resolves_fallback_place_from_bigdatacloud() {
+        let j = r#"{"principalSubdivision":"广东省","city":"深圳市","locality":"福田区"}"#;
+        let t = place_from_bigdatacloud(j, 22.54, 114.06).unwrap();
+        assert_eq!((t.name.as_str(), t.region.as_str()), ("深圳市", "福田区"));
+
+        let only_state = r#"{"principalSubdivision":"上海市","city":"上海市","locality":""}"#;
+        let t = place_from_bigdatacloud(only_state, 31.23, 121.47).unwrap();
+        assert_eq!((t.name.as_str(), t.region.as_str()), ("上海市", ""));
+
+        assert!(place_from_bigdatacloud("{}", 0.0, 0.0).is_none());
     }
 }
