@@ -672,6 +672,7 @@ Weather comes from Open-Meteo once you choose one = Pogoda pochodzi z Open-Meteo
 Search for a town = Szukaj miejscowości
 Where I am = Tam, gdzie jestem
 Asks Windows once, to about a kilometre = Pyta system Windows raz, z dokładnością do około kilometra
+Asks Windows for your city, district and street = Asks Windows for your city, district and street
 Windows does not tell where you are = Windows nie podaje, gdzie jesteś
 Choose = Wybierz
 Units = Jednostki

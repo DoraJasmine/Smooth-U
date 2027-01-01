@@ -677,6 +677,7 @@ Weather comes from Open-Meteo once you choose one = Қала таңдалса, �
 Search for a town = Қала іздеу
 Where I am = Менің орналасқан жерім
 Asks Windows once, to about a kilometre = Windows-тан бір рет, шамамен бір километр дәлдікпен сұрайды
+Asks Windows for your city, district and street = Asks Windows for your city, district and street
 Windows does not tell where you are = Windows сіздің қайда екеніңізді айтпайды
 Choose = Таңдау
 Units = Өлшем бірліктері

@@ -675,6 +675,7 @@ Weather comes from Open-Meteo once you choose one = Cuaca diambil dari Open-Mete
 Search for a town = Cari kota
 Where I am = Lokasi saya
 Asks Windows once, to about a kilometre = Bertanya kepada Windows sekali, dengan ketelitian sekitar satu kilometer
+Asks Windows for your city, district and street = Asks Windows for your city, district and street
 Windows does not tell where you are = Windows tidak memberi tahu lokasi Anda
 Choose = Pilih
 Units = Satuan

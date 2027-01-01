@@ -677,6 +677,7 @@ Weather comes from Open-Meteo once you choose one = Het weer komt van Open-Meteo
 Search for a town = Plaats zoeken
 Where I am = Mijn locatie
 Asks Windows once, to about a kilometre = Vraagt het Windows één keer, tot op ongeveer een kilometer
+Asks Windows for your city, district and street = Asks Windows for your city, district and street
 Windows does not tell where you are = Windows vertelt niet waar je bent
 Choose = Kiezen
 Units = Eenheden

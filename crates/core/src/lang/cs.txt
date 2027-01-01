@@ -673,6 +673,7 @@ Weather comes from Open-Meteo once you choose one = Počasí pochází z Open-Me
 Search for a town = Hledat město
 Where I am = Moje poloha
 Asks Windows once, to about a kilometre = Jednou se zeptá Windows, s přesností asi na kilometr
+Asks Windows for your city, district and street = Asks Windows for your city, district and street
 Windows does not tell where you are = Windows neprozradí, kde jste
 Choose = Vybrat
 Units = Jednotky

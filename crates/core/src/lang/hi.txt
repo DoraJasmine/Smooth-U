@@ -672,6 +672,7 @@ Weather comes from Open-Meteo once you choose one = जगह चुनने �
 Search for a town = जगह खोजें
 Where I am = मेरा स्थान
 Asks Windows once, to about a kilometre = Windows से एक बार पूछता है, लगभग एक किलोमीटर तक सटीक
+Asks Windows for your city, district and street = Asks Windows for your city, district and street
 Windows does not tell where you are = Windows नहीं बताता कि आप कहाँ हैं
 Choose = चुनें
 Units = इकाइयाँ

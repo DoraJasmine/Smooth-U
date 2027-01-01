@@ -674,6 +674,7 @@ Weather comes from Open-Meteo once you choose one = Vremea vine de la Open-Meteo
 Search for a town = Caută o localitate
 Where I am = Locația mea
 Asks Windows once, to about a kilometre = Întreabă Windows o singură dată, cu precizie de circa un kilometru
+Asks Windows for your city, district and street = Asks Windows for your city, district and street
 Windows does not tell where you are = Windows nu spune unde ești
 Choose = Alege
 Units = Unități

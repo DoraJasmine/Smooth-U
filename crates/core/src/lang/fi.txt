@@ -677,6 +677,7 @@ Weather comes from Open-Meteo once you choose one = Säätiedot tulevat Open-Met
 Search for a town = Hae paikkakuntaa
 Where I am = Oma sijainti
 Asks Windows once, to about a kilometre = Kysyy Windowsilta kerran, noin kilometrin tarkkuudella
+Asks Windows for your city, district and street = Asks Windows for your city, district and street
 Windows does not tell where you are = Windows ei kerro, missä olet
 Choose = Valitse
 Units = Yksiköt

@@ -677,6 +677,7 @@ Weather comes from Open-Meteo once you choose one = Været kommer fra Open-Meteo
 Search for a town = Søk etter et sted
 Where I am = Min posisjon
 Asks Windows once, to about a kilometre = Spør Windows én gang, med omtrent en kilometers nøyaktighet
+Asks Windows for your city, district and street = Asks Windows for your city, district and street
 Windows does not tell where you are = Windows forteller ikke hvor du er
 Choose = Velg
 Units = Enheter

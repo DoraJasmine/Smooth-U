@@ -678,6 +678,7 @@ Weather comes from Open-Meteo once you choose one = Vreme prihaja iz Open-Meteo,
 Search for a town = Išči kraj
 Where I am = Moja lokacija
 Asks Windows once, to about a kilometre = Enkrat vpraša Windows, na približno kilometer natančno
+Asks Windows for your city, district and street = Asks Windows for your city, district and street
 Windows does not tell where you are = Windows ne pove, kje si
 Choose = Izberi
 Units = Enote

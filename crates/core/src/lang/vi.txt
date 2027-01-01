@@ -678,6 +678,7 @@ Weather comes from Open-Meteo once you choose one = Thời tiết lấy từ Ope
 Search for a town = Tìm thành phố
 Where I am = Vị trí của tôi
 Asks Windows once, to about a kilometre = Hỏi Windows một lần, chính xác khoảng một kilômét
+Asks Windows for your city, district and street = Asks Windows for your city, district and street
 Windows does not tell where you are = Windows không cho biết bạn đang ở đâu
 Choose = Chọn
 Units = Đơn vị

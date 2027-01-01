@@ -678,6 +678,7 @@ Weather comes from Open-Meteo once you choose one = Laikapstākļus sniedz Open-
 Search for a town = Meklēt vietu
 Where I am = Mana atrašanās vieta
 Asks Windows once, to about a kilometre = Vienreiz pajautā Windows, ar aptuveni kilometra precizitāti
+Asks Windows for your city, district and street = Asks Windows for your city, district and street
 Windows does not tell where you are = Windows neatklāj, kur tu esi
 Choose = Izvēlēties
 Units = Mērvienības

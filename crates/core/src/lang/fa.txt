@@ -682,6 +682,7 @@ Weather comes from Open-Meteo once you choose one = پس از انتخاب شه�
 Search for a town = جستجوی شهر
 Where I am = مکان فعلی من
 Asks Windows once, to about a kilometre = یک‌بار از ویندوز می‌پرسد، با دقت حدود یک کیلومتر
+Asks Windows for your city, district and street = Asks Windows for your city, district and street
 Windows does not tell where you are = ویندوز مکان شما را اعلام نمی‌کند
 Choose = انتخاب
 Units = واحدها

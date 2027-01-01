@@ -675,6 +675,7 @@ Weather comes from Open-Meteo once you choose one = শহর বেছে ন�
 Search for a town = শহর খোঁজো
 Where I am = আমার অবস্থান
 Asks Windows once, to about a kilometre = Windows-কে একবার জিজ্ঞাসা করে, প্রায় এক কিলোমিটারের মধ্যে
+Asks Windows for your city, district and street = Asks Windows for your city, district and street
 Windows does not tell where you are = তুমি কোথায় আছ Windows তা জানায় না
 Choose = বাছো
 Units = একক

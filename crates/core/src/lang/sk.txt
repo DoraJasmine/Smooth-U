@@ -678,6 +678,7 @@ Weather comes from Open-Meteo once you choose one = Keď ho vyberiete, počasie 
 Search for a town = Hľadať mesto
 Where I am = Moja poloha
 Asks Windows once, to about a kilometre = Raz sa opýta systému Windows, s presnosťou asi na kilometer
+Asks Windows for your city, district and street = Asks Windows for your city, district and street
 Windows does not tell where you are = Windows neprezrádza, kde ste
 Choose = Vybrať
 Units = Jednotky

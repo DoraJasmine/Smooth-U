@@ -676,6 +676,7 @@ Weather comes from Open-Meteo once you choose one = Ilmaandmed tulevad Open-Mete
 Search for a town = Otsi kohta
 Where I am = Minu asukoht
 Asks Windows once, to about a kilometre = Küsib Windowsilt üks kord, umbes kilomeetri täpsusega
+Asks Windows for your city, district and street = Asks Windows for your city, district and street
 Windows does not tell where you are = Windows ei ütle, kus sa oled
 Choose = Vali
 Units = Ühikud

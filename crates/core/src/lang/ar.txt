@@ -682,6 +682,7 @@ Weather comes from Open-Meteo once you choose one = بعد اختيار المد
 Search for a town = ابحث عن مدينة
 Where I am = موقعي الحالي
 Asks Windows once, to about a kilometre = يسأل Windows مرة واحدة، بدقة كيلومتر تقريبًا
+Asks Windows for your city, district and street = Asks Windows for your city, district and street
 Windows does not tell where you are = لا يتيح Windows معرفة موقعك
 Choose = اختيار
 Units = الوحدات

@@ -675,6 +675,7 @@ Weather comes from Open-Meteo once you choose one = 도시를 선택하면 Open-
 Search for a town = 도시 검색
 Where I am = 현재 위치
 Asks Windows once, to about a kilometre = Windows에 한 번만, 약 1km 정확도로 확인합니다
+Asks Windows for your city, district and street = Asks Windows for your city, district and street
 Windows does not tell where you are = Windows에서 위치를 알려 주지 않습니다
 Choose = 선택
 Units = 단위

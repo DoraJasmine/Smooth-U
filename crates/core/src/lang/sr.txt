@@ -679,6 +679,7 @@ Weather comes from Open-Meteo once you choose one = Vremenska prognoza stiže sa
 Search for a town = Traži mesto
 Where I am = Moja lokacija
 Asks Windows once, to about a kilometre = Jednom pita Windows, sa tačnošću od oko jednog kilometra
+Asks Windows for your city, district and street = Asks Windows for your city, district and street
 Windows does not tell where you are = Windows ne kaže gde si
 Choose = Izaberi
 Units = Jedinice

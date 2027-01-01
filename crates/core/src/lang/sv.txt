@@ -676,6 +676,7 @@ Weather comes from Open-Meteo once you choose one = Vädret kommer från Open-Me
 Search for a town = Sök efter en ort
 Where I am = Min plats
 Asks Windows once, to about a kilometre = Frågar Windows en gång, på ungefär en kilometer när
+Asks Windows for your city, district and street = Asks Windows for your city, district and street
 Windows does not tell where you are = Windows talar inte om var du är
 Choose = Välj
 Units = Enheter

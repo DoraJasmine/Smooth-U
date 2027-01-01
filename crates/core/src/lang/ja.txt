@@ -676,6 +676,7 @@ Weather comes from Open-Meteo once you choose one = 地域を選ぶと Open-Mete
 Search for a town = 地域を検索
 Where I am = 現在地
 Asks Windows once, to about a kilometre = Windows に一度だけ、約 1 km の精度で確認します
+Asks Windows for your city, district and street = Asks Windows for your city, district and street
 Windows does not tell where you are = Windows から現在地を取得できません
 Choose = 選択
 Units = 単位

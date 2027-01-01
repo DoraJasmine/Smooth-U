@@ -677,6 +677,7 @@ Weather comes from Open-Meteo once you choose one = Після вибору мі
 Search for a town = Знайти місто
 Where I am = Моє розташування
 Asks Windows once, to about a kilometre = Один раз запитує Windows, з точністю близько кілометра
+Asks Windows for your city, district and street = Asks Windows for your city, district and street
 Windows does not tell where you are = Windows не повідомляє, де ви
 Choose = Вибрати
 Units = Одиниці вимірювання

@@ -673,6 +673,7 @@ Weather comes from Open-Meteo once you choose one = Wetterdaten stammen von Open
 Search for a town = Ort suchen
 Where I am = Wo ich bin
 Asks Windows once, to about a kilometre = Fragt Windows einmal, auf etwa einen Kilometer genau
+Asks Windows for your city, district and street = Asks Windows for your city, district and street
 Windows does not tell where you are = Windows verrät nicht, wo du bist
 Choose = Wählen
 Units = Einheiten

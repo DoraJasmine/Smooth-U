@@ -674,6 +674,7 @@ Weather comes from Open-Meteo once you choose one = После выбора го
 Search for a town = Найти город
 Where I am = Моё местоположение
 Asks Windows once, to about a kilometre = Один раз спрашивает Windows, с точностью около километра
+Asks Windows for your city, district and street = Asks Windows for your city, district and street
 Windows does not tell where you are = Windows не сообщает, где вы находитесь
 Choose = Выбрать
 Units = Единицы измерения

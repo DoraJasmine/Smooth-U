@@ -677,6 +677,7 @@ Weather comes from Open-Meteo once you choose one = Şehir seçtiğinizde hava d
 Search for a town = Şehir ara
 Where I am = Bulunduğum yer
 Asks Windows once, to about a kilometre = Windows’a bir kez, yaklaşık bir kilometre hassasiyetle sorar
+Asks Windows for your city, district and street = Asks Windows for your city, district and street
 Windows does not tell where you are = Windows nerede olduğunuzu söylemiyor
 Choose = Seç
 Units = Birimler

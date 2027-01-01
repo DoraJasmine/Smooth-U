@@ -674,6 +674,7 @@ Weather comes from Open-Meteo once you choose one = Az időjárás az Open-Mete�
 Search for a town = Település keresése
 Where I am = Ahol vagyok
 Asks Windows once, to about a kilometre = Egyszer megkérdezi a Windowst, körülbelül egy kilométeres pontossággal
+Asks Windows for your city, district and street = Asks Windows for your city, district and street
 Windows does not tell where you are = A Windows nem árulja el, hol van
 Choose = Kiválasztás
 Units = Mértékegységek

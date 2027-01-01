@@ -679,6 +679,7 @@ Weather comes from Open-Meteo once you choose one = Времето идва от
 Search for a town = Търсене на град
 Where I am = Моето местоположение
 Asks Windows once, to about a kilometre = Пита Windows веднъж, с точност около километър
+Asks Windows for your city, district and street = Asks Windows for your city, district and street
 Windows does not tell where you are = Windows не казва къде си
 Choose = Избор
 Units = Единици

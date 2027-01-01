@@ -680,6 +680,7 @@ Weather comes from Open-Meteo once you choose one = Tria una població per consu
 Search for a town = Cerca una població
 Where I am = La meva ubicació
 Asks Windows once, to about a kilometre = Ho pregunta a Windows un cop, amb prop d'un quilòmetre de precisió
+Asks Windows for your city, district and street = Asks Windows for your city, district and street
 Windows does not tell where you are = Windows no diu on ets
 Choose = Tria
 Units = Unitats
