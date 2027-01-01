@@ -6,7 +6,9 @@ use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
-pub const SIZE: (f32, f32) = (520.0, 400.0);
+pub fn size(st: &State) -> (f32, f32) {
+    (520.0, if !st.installed { 456.0 } else { 400.0 })
+}
 
 pub fn draw(ui: &mut Ui, step: u8) {
     let (st, c) = (ui.st, ui.c);
@@ -80,6 +82,17 @@ pub fn draw(ui: &mut Ui, step: u8) {
                 ui.text(t, rect(q.x, q.y + 7.0, q.w - 60.0, 20.0), 13.5, 600, c.text);
                 ui.text(s, rect(q.x, q.y + 27.0, q.w - 60.0, 18.0), 12.0, 400, c.dim);
                 ui.toggle(r, pad, 16.0, on, t, act);
+            }
+            if !st.installed {
+                let r = a.cut_top(60.0).inset(0.0, 4.0);
+                ui.card(r);
+                let pad = 16.0;
+                let q = r.inset(pad, 0.0);
+                let lbl = tr("Install");
+                let bw = (ui.p.measure(lbl, 13.0, 600) + 28.0).max(76.0);
+                ui.text(tr("Install Smooth U"), rect(q.x, q.y + 7.0, q.w - bw - 12.0, 20.0), 13.5, 600, c.text);
+                ui.text(tr("Copies it to your programs and adds it to Start and to Installed apps"), rect(q.x, q.y + 27.0, q.w - bw - 12.0, 18.0), 12.0, 400, c.dim);
+                ui.button(rect(q.right() - bw, r.cy() - 16.0, bw, 32.0), None, lbl, Kind::Normal, Act::Install);
             }
             ui.button(foot.cut_right(110.0).inset(6.0, 0.0), None, tr("Back"), Kind::Quiet, Act::Open(What::Welcome(1)));
             ui.button(next, None, tr("Start"), Kind::Primary, Act::Close);

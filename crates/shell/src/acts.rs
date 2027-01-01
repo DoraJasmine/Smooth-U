@@ -820,6 +820,9 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Act::Install => {
+                if matches!(self.panel(), Some(What::Welcome(_))) && !self.st.cfg.general.welcomed {
+                    self.set(|c| c.general.welcomed = true);
+                }
                 if let Err(e) = crate::install::begin() {
                     self.say(tr("That did not work"), &e.message());
                 }

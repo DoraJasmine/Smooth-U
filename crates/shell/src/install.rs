@@ -23,6 +23,7 @@ const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Task Manager's switch for it.
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Smooth U";
+const REMOVE_INNO: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Smooth U_is1";
 
 fn exe() -> PathBuf {
     std::env::current_exe().unwrap_or_default()
@@ -51,13 +52,29 @@ fn folder(var: &str, rest: &str) -> PathBuf {
 fn home() -> PathBuf {
     folder("LOCALAPPDATA", r"Programs\Smooth U")
 }
+fn target() -> PathBuf {
+    home().join("Smooth U.exe")
+}
 fn shortcut() -> PathBuf {
     folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Smooth U.lnk")
+}
+fn same_path(a: &Path, b: &Path) -> bool {
+    fn norm(p: &Path) -> String {
+        let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let s = p.to_string_lossy();
+        let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
+        s.replace('/', "\\").to_lowercase()
+    }
+    !a.as_os_str().is_empty() && norm(a) == norm(b)
 }
 
 /// Ask the running copy to leave, and wait until its file is free.
 fn stop(file: &Path) -> Done {
-    call(Call::Quit);
+    if let Some(pid) = call(Call::Quit) {
+        if !crate::guard::ended(pid, Duration::from_secs(10)) {
+            return Err(wrong(tr("Smooth U is still running")));
+        }
+    }
     for _ in 0..60 {
         if !file.exists() || std::fs::OpenOptions::new().write(true).open(file).is_ok() {
             return Ok(());
@@ -69,7 +86,7 @@ fn stop(file: &Path) -> Done {
 
 /// Whether this is the installed copy, and not one that runs from where it was downloaded to.
 pub fn installed() -> bool {
-    exe() == home().join("smooth.exe")
+    same_path(&exe(), &target())
 }
 /// Install from inside the running program. A second process does it, as this one has to leave for the installed copy.
 pub fn begin() -> Done {
@@ -79,8 +96,8 @@ pub fn begin() -> Done {
 pub fn install() -> Done {
     // Shortcuts are written by a COM object.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
-    let (from, to) = (exe(), home().join("Smooth U.exe"));
-    if from != to {
+    let (from, to) = (exe(), target());
+    if !same_path(&from, &to) {
         stop(&to)?;
         std::fs::create_dir_all(home()).map_err(wrong)?;
         std::fs::copy(&from, &to).map_err(wrong)?;
@@ -88,20 +105,25 @@ pub fn install() -> Done {
     let path = to.to_string_lossy();
     apps::write_link(&shortcut(), &path, "", tr("A shell for Windows 11"))?;
     let size = to.metadata().map(|m| m.len() / 1024).unwrap_or(0) as u32;
-    for (k, v) in [
-        ("DisplayName", APP),
-        ("DisplayVersion", env!("CARGO_PKG_VERSION")),
-        ("Publisher", env!("CARGO_PKG_AUTHORS")),
-        ("DisplayIcon", &path),
-        ("InstallLocation", &home().to_string_lossy()),
-        ("UninstallString", &format!("\"{path}\" --uninstall")),
-    ] {
-        util::reg_set_text(HKEY_CURRENT_USER, REMOVE, k, v)?;
+    if util::reg_text(HKEY_CURRENT_USER, REMOVE_INNO, "UninstallString").is_some() {
+        let _ = util::reg_set_text(HKEY_CURRENT_USER, REMOVE_INNO, "DisplayVersion", env!("CARGO_PKG_VERSION"));
+        let _ = util::reg_set_u32(HKEY_CURRENT_USER, REMOVE_INNO, "EstimatedSize", size);
+    } else {
+        for (k, v) in [
+            ("DisplayName", APP),
+            ("DisplayVersion", env!("CARGO_PKG_VERSION")),
+            ("Publisher", env!("CARGO_PKG_AUTHORS")),
+            ("DisplayIcon", &path),
+            ("InstallLocation", &home().to_string_lossy()),
+            ("UninstallString", &format!("\"{path}\" --uninstall")),
+        ] {
+            util::reg_set_text(HKEY_CURRENT_USER, REMOVE, k, v)?;
+        }
+        for (k, v) in [("EstimatedSize", size), ("NoModify", 1), ("NoRepair", 1)] {
+            util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, k, v)?;
+        }
     }
-    for (k, v) in [("EstimatedSize", size), ("NoModify", 1), ("NoRepair", 1)] {
-        util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, k, v)?;
-    }
-    if from != to {
+    if !same_path(&from, &to) {
         startup::relocate(&to)?;
         // From now on Windows starts the installed copy, not the downloaded one.
         if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
@@ -116,13 +138,43 @@ pub fn install() -> Done {
 
 /// After an update: *Installed apps* in Windows should show the version that is there now.
 pub fn refresh() {
-    let to = home().join("Smooth U.exe");
-    if exe() != to || util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_none() {
+    let to = target();
+    if !installed() {
         return;
     }
     let size = to.metadata().map(|m| m.len() / 1024).unwrap_or(0) as u32;
-    let _ = util::reg_set_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion", env!("CARGO_PKG_VERSION"));
-    let _ = util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, "EstimatedSize", size);
+    for key in [REMOVE, REMOVE_INNO] {
+        if util::reg_text(HKEY_CURRENT_USER, key, "DisplayVersion").is_some() || util::reg_text(HKEY_CURRENT_USER, key, "UninstallString").is_some() {
+            let _ = util::reg_set_text(HKEY_CURRENT_USER, key, "DisplayVersion", env!("CARGO_PKG_VERSION"));
+            let _ = util::reg_set_u32(HKEY_CURRENT_USER, key, "EstimatedSize", size);
+        }
+    }
+}
+
+/// Stop the running copy and remove all Windows/Claude integrations before removing the files.
+fn cleanup_integrations() {
+    let to = target();
+    if let Some(pid) = call(Call::Quit) {
+        let _ = crate::guard::ended(pid, Duration::from_secs(10));
+    }
+    taskbar::restore();
+    if claude_undo().is_ok() {
+        // Both were only there to give the status line back.
+        for f in [earlier_line(), before_us(&claude_settings())] {
+            let _ = std::fs::remove_file(f);
+        }
+    }
+    if unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok() } {
+        let _ = set_autostart(Startup::Off);
+    }
+    let _ = std::fs::remove_file(shortcut());
+    crate::update::clean_beside(&to);
+    util::reg_delete_tree(HKEY_CURRENT_USER, REMOVE);
+}
+
+/// Non-interactive integration cleanup invoked by the external installer during uninstall.
+pub fn prepare_uninstall() {
+    cleanup_integrations();
 }
 
 /// Undo all of it. Settings and lists are deleted only when the user says so.
@@ -131,21 +183,8 @@ pub fn uninstall() -> Done {
     if ask(tr("Remove Smooth U from this computer?"), MB_YESNO | MB_ICONQUESTION) != IDYES {
         return Ok(());
     }
-    let to = home().join("Smooth U.exe");
-    call(Call::Quit);
-    std::thread::sleep(Duration::from_millis(1500));
-    taskbar::restore();
-    if claude_undo().is_ok() {
-        // Both were only there to give the status line back.
-        for f in [earlier_line(), before_us(&claude_settings())] {
-            let _ = std::fs::remove_file(f);
-        }
-    }
-    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
-    set_autostart(Startup::Off)?;
-    let _ = std::fs::remove_file(shortcut());
-    crate::update::clean_beside(&to);
-    util::reg_delete_tree(HKEY_CURRENT_USER, REMOVE);
+    let to = target();
+    cleanup_integrations();
     // A folder chosen by a variable may hold more than our files.
     let ours = std::env::var_os("SMOOTH_HOME").is_none() && util::data_dir().exists();
     if ours && ask(tr("Delete your settings, notes and lists too?"), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES {
@@ -154,7 +193,7 @@ pub fn uninstall() -> Done {
         smooth_core::store::forget(&util::data_dir());
     }
     ask(tr("Smooth U has been removed."), MB_OK | MB_ICONINFORMATION);
-    if exe() == to {
+    if same_path(&exe(), &to) {
         // A running program cannot delete itself, so a command does it a moment later:
         // this one file, and its folder if nothing else is in it.
         let line = format!("/C ping -n 4 127.0.0.1 >nul & del /q \"{}\" & rmdir \"{}\"", to.display(), home().display());
@@ -318,8 +357,25 @@ pub fn claude_line() {
 
 #[cfg(test)]
 mod tests {
-    use super::{copy, starts};
+    use super::{copy, same_path, starts, target};
     use std::path::Path;
+
+    #[test]
+    fn target_uses_smooth_u_filename() {
+        assert_eq!(target().file_name().and_then(|s| s.to_str()), Some("Smooth U.exe"));
+    }
+
+    #[test]
+    fn same_path_ignores_case_slashes_and_verbatim_prefix() {
+        let a = Path::new(r"C:\Users\Dora\AppData\Local\Programs\Smooth U\Smooth U.exe");
+        let b = Path::new(r"c:/users/dora/appdata/local/programs/smooth u/smooth u.exe");
+        let c = Path::new(r"\\?\C:\Users\Dora\AppData\Local\Programs\Smooth U\Smooth U.exe");
+        let d = Path::new(r"C:\Users\Dora\AppData\Local\Programs\Smooth U\smooth.exe");
+        assert!(same_path(a, b));
+        assert!(same_path(a, c));
+        assert!(!same_path(a, d));
+        assert!(!same_path(Path::new(""), Path::new("")));
+    }
 
     #[test]
     fn notices_that_the_copy_to_start_is_gone() {
