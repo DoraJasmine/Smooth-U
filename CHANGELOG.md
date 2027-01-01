@@ -1,6 +1,12 @@
 # Smooth-I 更新日志
 
-## 0.8.0
+## 0.7.6
+
+### 修复更新检查 403 限流问题
+
+- 修复 `api.github.com` 匿名每小时 60 次限流（HTTP 403，共享代理/VPN 出口 IP 极易触发）导致显示「GitHub 未响应」的问题：
+  - `api.github.com` 返回 `403` 或 `404` 时支持回退调用 `gh api`（若本机已安装并登录）；
+  - 新增直连 `github.com` 的无 API 限流降级路径：`HEAD releases/latest`（读取 `302 Location` 标签）→ `GET SHA256SUMS.txt`（校验 SHA-256）→ `HEAD` 安装包资产（校验精确 `Content-Length`），保留同等严格的大小与 SHA-256 校验。
 
 ### 项目更名为 Smooth-I
 
@@ -8,7 +14,7 @@
 - **平滑升级与数据迁移**：
   - 首次启动 `Smooth-I` 时，若 `%LOCALAPPDATA%\Smooth-I` 尚不存在且存在 `%LOCALAPPDATA%\Smooth U`，自动复制迁移全部配置与数据（保留原目录作为备份）。
   - 安装包与内置安装流程会自动关闭旧版 `Smooth U.exe`、清理旧版卸载项、旧开始菜单快捷方式，并自动迁移开机自启项与高优先级登录计划任务。
-- **说明**：由于老版本（`0.7.4` / `0.7.5`）内置检查的文件名为 `Smooth-U.exe`，升级到 `0.8.0` 需手动运行一次 `Smooth-I-Setup-x64.exe`（或 `arm64.exe`）；自 `0.8.0` 起恢复全自动应用内更新。
+- **说明**：由于老版本（`0.7.4` / `0.7.5`）内置检查的文件名为 `Smooth-U.exe`，从 `Smooth U` 升级到 `0.7.6` 需手动运行一次 `Smooth-I-Setup-x64.exe`（或 `arm64.exe`）；后续版本即可全自动应用内更新。
 
 ### 文档重构
 
