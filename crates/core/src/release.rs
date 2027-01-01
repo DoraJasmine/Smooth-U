@@ -76,6 +76,38 @@ pub fn read(json: &str) -> Option<Release> {
     (ours && whole).then_some(r)
 }
 
+/// Extract the release tag from the `Location` redirect header of `https://github.com/{REPO}/releases/latest`.
+pub fn tag_from_location(location: &str) -> Option<&str> {
+    let prefix = format!("https://github.com/{REPO}/releases/tag/");
+    let tag = location.trim().strip_prefix(&prefix)?;
+    Version::parse(tag)?;
+    Some(tag)
+}
+
+/// Build a verified `Release` from the non-API `SHA256SUMS.txt` file and `HEAD` Content-Length (bypasses `api.github.com` rate limits).
+pub fn from_checksums(tag: &str, sums: &str, size: u64) -> Option<Release> {
+    let version = Version::parse(tag)?;
+    if !(1..=LARGEST).contains(&size) {
+        return None;
+    }
+    let sum = sums.lines().find_map(|line| {
+        let mut parts = line.split_whitespace();
+        let digest = parts.next()?.to_lowercase();
+        let name = parts.next()?.trim_start_matches('*');
+        (parts.next().is_none() && name == FILE && digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit())).then_some(digest)
+    })?;
+    Some(Release {
+        mirrored: false,
+        version,
+        notes: vec![],
+        url: format!("https://github.com/{REPO}/releases/download/{tag}/{FILE}"),
+        api: String::new(),
+        size,
+        sum,
+        page: format!("https://github.com/{REPO}/releases/tag/{tag}"),
+    })
+}
+
 /// The Markdown of a release as plain lines.
 pub fn notes(md: &str) -> Vec<Note> {
     let mut v: Vec<Note> = vec![];
@@ -226,5 +258,31 @@ mod tests {
         m.failed = "0.3.1".into();
         assert_eq!(m.begin(Version(0, 2, 0)), Some(News::Failed("0.3.1".into())));
         assert_eq!(m.begin(Version(0, 2, 0)), None);
+    }
+    #[test]
+    fn tag_and_checksums_fallback_verify_strictly() {
+        let loc = format!("https://github.com/{REPO}/releases/tag/v0.7.6");
+        assert_eq!(tag_from_location(&loc), Some("v0.7.6"));
+        assert_eq!(tag_from_location(&format!("http://github.com/{REPO}/releases/tag/v0.7.6")), None);
+        assert_eq!(tag_from_location(&format!("https://github.com/{REPO}/releases/tag/v0.7.6/extra")), None);
+        assert_eq!(tag_from_location("https://evil.example/releases/tag/v0.7.6"), None);
+
+        let sum = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let sums = format!(
+            "{sum} *{FILE}\n\
+             0000000000000000000000000000000000000000000000000000000000000000  LICENSE\n"
+        );
+        let r = from_checksums("v0.7.6", &sums, 5_000_000).unwrap();
+        assert_eq!(r.version, Version(0, 7, 6));
+        assert_eq!(r.size, 5_000_000);
+        assert_eq!(r.sum, sum);
+        assert_eq!(r.url, format!("https://github.com/{REPO}/releases/download/v0.7.6/{FILE}"));
+        assert_eq!(r.page, loc);
+        assert!(r.api.is_empty());
+
+        assert!(from_checksums("v0.7.6", &sums, 0).is_none());
+        assert!(from_checksums("v0.7.6", &sums, LARGEST + 1).is_none());
+        assert!(from_checksums("../v0.7.6", &sums, 100).is_none());
+        assert!(from_checksums("v0.7.6", "not-a-sum *Smooth-I.exe\n", 100).is_none());
     }
 }

@@ -137,8 +137,64 @@ pub fn get_up_to(url: &str, limit: usize) -> Result<String> {
 pub fn missing(e: &Error) -> bool {
     e.code() == status(404)
 }
+/// The server refused the request (for example, GitHub's anonymous API rate limit).
+pub fn forbidden(e: &Error) -> bool {
+    e.code() == status(403)
+}
 fn status(code: u32) -> HRESULT {
     HRESULT(0x8019_0000u32 as i32 | code as i32)
+}
+
+/// Send an HTTPS HEAD request and return the `Location` header of a redirect without following it.
+pub fn head_location(url: &str) -> Result<String> {
+    head(url, false, |r, code| {
+        if !matches!(code, 301 | 302 | 303 | 307 | 308) {
+            return Err(Error::new(status(code), format!("HTTP {code}")));
+        }
+        unsafe { query_header(r, WINHTTP_QUERY_LOCATION) }.ok_or_else(|| Error::new(status(code), "missing Location"))
+    })
+}
+
+/// Send an HTTPS HEAD request (following redirects) and return the `Content-Length` header.
+pub fn head_length(url: &str) -> Result<u64> {
+    head(url, true, |r, code| {
+        if code != 200 {
+            return Err(Error::new(status(code), format!("HTTP {code}")));
+        }
+        unsafe { query_header(r, WINHTTP_QUERY_CONTENT_LENGTH) }.and_then(|v| v.parse::<u64>().ok()).ok_or_else(|| Error::new(status(code), "missing Content-Length"))
+    })
+}
+
+fn head<T>(url: &str, follow_redirects: bool, read: impl FnOnce(*mut c_void, u32) -> Result<T>) -> Result<T> {
+    unsafe {
+        let wide: Vec<u16> = url.encode_utf16().collect();
+        if wide.is_empty() {
+            return Err(E_INVALIDARG.into());
+        }
+        let mut u = URL_COMPONENTS { dwStructSize: size_of::<URL_COMPONENTS>() as u32, dwHostNameLength: u32::MAX, dwUrlPathLength: u32::MAX, ..Default::default() };
+        WinHttpCrackUrl(&wide, 0, &mut u)?;
+        if u.nScheme != WINHTTP_INTERNET_SCHEME_HTTPS {
+            return Err(E_INVALIDARG.into());
+        }
+        let host = HSTRING::from_wide(std::slice::from_raw_parts(u.lpszHostName.0, u.dwHostNameLength as usize));
+        // SAFETY: the host pointer lies inside wide, which outlives this block.
+        let after = u.lpszHostName.0.offset_from(wide.as_ptr()) as usize + u.dwHostNameLength as usize;
+        let path = HSTRING::from_wide(&request_path(&wide[after..]));
+        let agent = HSTRING::from(concat!("Smooth-I/", env!("CARGO_PKG_VERSION"), " (https://github.com/DoraJasmine/Smooth-I)"));
+        let s = Handle::new(WinHttpOpen(&agent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
+        WinHttpSetTimeouts(s.0, 5000, 5000, 5000, 10000)?;
+        let c = Handle::new(WinHttpConnect(s.0, &host, u.nPort, 0))?;
+        let r = Handle::new(WinHttpOpenRequest(c.0, w!("HEAD"), &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+        if !follow_redirects {
+            let disable = WINHTTP_DISABLE_REDIRECTS.to_ne_bytes();
+            WinHttpSetOption(Some(r.0), WINHTTP_OPTION_DISABLE_FEATURE, Some(&disable))?;
+        }
+        WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
+        WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
+        let (mut code, mut n) = (0u32, 4u32);
+        WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut code as *mut _ as _), &mut n, std::ptr::null_mut())?;
+        read(r.0, code)
+    }
 }
 
 /// What is longer than `limit` bytes is an error: a part of it could be taken for the whole. `so_far` hears how many there are.

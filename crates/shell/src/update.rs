@@ -65,24 +65,34 @@ pub fn unavailable() -> &'static str {
 fn latest(mut get: impl FnMut(&str) -> Option<String>) -> Option<Release> {
     get(&format!("https://api.github.com/repos/{REPO}/releases/latest")).and_then(|s| release::read(&s))
 }
+fn latest_web() -> Option<Release> {
+    let loc = web::head_location(&format!("https://github.com/{REPO}/releases/latest")).ok()?;
+    let tag = release::tag_from_location(&loc)?;
+    let sums = web::get(&format!("https://github.com/{REPO}/releases/download/{tag}/SHA256SUMS.txt")).ok()?;
+    let file = if cfg!(target_arch = "aarch64") { "Smooth-I-arm64.exe" } else { "Smooth-I.exe" };
+    let size = web::head_length(&format!("https://github.com/{REPO}/releases/download/{tag}/{file}")).ok()?;
+    release::from_checksums(tag, &sums, size)
+}
 pub fn look(link: &Link) {
     let link = link.clone();
     thread("update", move || {
-        let mut missing = false;
+        let mut try_gh = false;
         let found = latest(|url| match web::get(url) {
             Ok(s) => Some(s),
             Err(e) => {
-                missing |= url.starts_with("https://api.github.com/") && web::missing(&e);
+                try_gh |= url.starts_with("https://api.github.com/") && (web::missing(&e) || web::forbidden(&e));
                 None
             }
         })
         .or_else(|| {
-            if !missing {
+            if !try_gh {
                 return None;
             }
             let b = gh(&[&format!("repos/{REPO}/releases/latest")])?;
             release::read(std::str::from_utf8(&b).ok()?)
-        });
+        })
+        // Direct github.com fallback avoids api.github.com's 60 req/hr anonymous IP limit.
+        .or_else(latest_web);
         link.send(Msg::Release(found.map_or(Answer::Silence, Answer::Newest)));
     });
 }
@@ -115,7 +125,7 @@ fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
             }
         })
         .map_err(|e| {
-            missing |= url == r.url && web::missing(&e);
+            missing |= url == r.url && (web::missing(&e) || web::forbidden(&e));
             e.message()
         })
     });
