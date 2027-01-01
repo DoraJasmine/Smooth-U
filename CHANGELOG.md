@@ -1,5 +1,19 @@
 # Smooth U 更新日志
 
+## 0.7.5
+
+### 天气定位：显示具体城市、区域与街道
+
+- 使用「我的位置」时改为请求 Windows 高精度定位（`PositionAccuracy::High`），仅在内存中用精确坐标进行逆地理编码，配置文件中仍保持约 1 公里精度。
+- 接入 OpenStreetMap Nominatim 逆地理编码（并内置 BigDataCloud 降级方案与离线回退），自动解析并显示**城市**与**区域 · 街道 · 道路**（完整兼容中国直辖市、地级市、县级市及国际地址）。
+- 天气面板右上角在存在详细区域时自动展示三行信息（城市 / 区域 · 街道 · 道路 / 天气状况），设置页「天气 → 我的位置」新增「刷新」按钮，并会在启动时自动静默升级旧版未命名的「我的位置」记录。
+
+### 安装包与内置安装引导
+
+- 新增 Inno Setup 6 用户级安装脚本（`scripts/installer.iss`），免 UAC 安装至 `%LOCALAPPDATA%\Programs\Smooth U\Smooth U.exe`，与应用内自更新路径完全一致，并接入 CI 自动发布 `Smooth-U-Setup-x64.exe` / `Smooth-U-Setup-arm64.exe`。
+- 修复内置安装检测（统一使用 `target()` + 规范化路径比对）、首次 `--install` 退出竞态及内置/Inno 卸载项版本同步，新增 `--prepare-uninstall` 卸载清理入口。
+- 便携启动时在欢迎向导第 3 步增加「安装 Smooth U」一键安装引导，通过安装包安装后自动隐藏。
+
 ## 0.7.4
 
 ### 开始菜单重构：精选主页 + App 资源库 + 套件折叠
