@@ -1,10 +1,26 @@
 # Smooth U
 
-**Windows 11 上的悬浮任务栏与开始菜单**　·　[下载最新版](https://github.com/Walifun/Smooth-U/releases/latest)　·　[中文使用指南](docs/zh-CN.md)　·　[English](docs/en.md)　·　[更新日志](CHANGELOG.md)
+**Windows 11 上的悬浮任务栏与开始菜单**　·　[下载最新版](https://github.com/DoraJasmine/Smooth-U/releases/latest)　·　[中文使用指南](docs/zh-CN.md)　·　[English](docs/en.md)　·　[更新日志](CHANGELOG.md)
 
 ![Smooth U 的悬浮栏，包含系统监控、时钟、输入法、媒体胶囊和窗口按钮](docs/images/u-bar.png)
 
-Smooth U 由 [Walifun](https://github.com/Walifun) 在 [fursonek/smooth](https://github.com/fursonek/smooth) 的基础上独立维护。
+> **声明 / Attribution**
+>
+> 本仓库（`DoraJasmine/Smooth-U`）基于 **[Walifun/Smooth-U](https://github.com/Walifun/Smooth-U)** 开发，而 `Walifun/Smooth-U` 衍生自原作者的 **[fursonek/smooth](https://github.com/fursonek/smooth)**。
+> 本项目为非官方个人维护分支，与 `Walifun`、`fursonek` 及 Microsoft 均无隶属关系；整体沿用 **[GNU GPL v3.0](LICENSE)** 开源协议（`motion`、`shapes`、`compose` 保留各自 MIT 或 Apache-2.0 许可）。感谢上游作者与所有贡献者。
+
+## 本分支主要改动
+
+在 [Walifun/Smooth-U](https://github.com/Walifun/Smooth-U) 基础上增加了：
+
+- **独立设置窗口**：无边框圆角独立窗口，二级下钻与面包屑导航，支持任务栏/Alt+Tab 切换与全局搜索。
+- **多活动独立副胶囊**：计时器、音乐、近期日程、智能体各自独立显示，支持 Kettu 桥接集成与简体歌词自动转换。
+- **开始菜单重构**：精选主页 + App 资源库（分类 / 列表 / 网格）、附属工具套件自动折叠与中文拼音 `A–Z` 索引。
+- **多显示器任务栏适配**：按显示器独立过滤窗口与任务按钮。
+- **天气高精度定位**：使用 Windows 定位后自动逆地理编码显示城市、区域与街道/道路（OpenStreetMap Nominatim + BigDataCloud 降级）。
+- **Inno Setup 安装包**：免 UAC 用户级安装包与便携启动欢迎页安装引导。
+
+Smooth U 上游版本由 [Walifun](https://github.com/Walifun) 在 [fursonek/smooth](https://github.com/fursonek/smooth) 的基础上独立维护。
 
 ## 与上游版本的主要差别
 
@@ -144,7 +160,7 @@ Smooth U 由 [Walifun](https://github.com/Walifun) 在 [fursonek/smooth](https:/
 ## 数据、更新与迁移
 
 - 设置和个人数据保存在 `%LOCALAPPDATA%\Smooth U`。升级旧中文版前，请先关闭旧版自启并退出程序，再参照[迁移步骤](docs/zh-CN.md#从旧版迁移)复制需要的设置。
-- 自动检查更新使用本仓库的 [Releases](https://github.com/Walifun/Smooth-U/releases)，可在「设置 → 关于」中关闭。安装更新前程序会核对文件大小、SHA-256 和版本。此版本未进行代码签名。
+- 自动检查更新使用本仓库的 [Releases](https://github.com/DoraJasmine/Smooth-U/releases)，可在「设置 → 关于」中关闭。安装更新前程序会核对文件大小、SHA-256 和版本。此版本未进行代码签名。
 - 剪贴板历史保存在本机。启用天气、日历订阅和 GitHub 动态等功能时，会向相应服务请求数据。请勿公开个人配置、剪贴板记录或包含私人信息的诊断文件。
 
 ## 构建与许可
@@ -160,7 +176,7 @@ cargo build --release --locked -p smooth-shell
 
 最初基于 Smooth 0.4.0 的 [bb7839b](https://github.com/fursonek/smooth/commit/bb7839b2af36fa1b388bcac12f394ab8915d536e)，现已同步 [Smooth 0.6.0](https://github.com/fursonek/smooth/tree/v0.6.0)，由 Walifun 独立维护。感谢原作者和所有贡献者。Smooth U 是非官方衍生项目，与原作者和 Microsoft 均无隶属关系。
 
-项目整体沿用 [GNU GPL v3.0](LICENSE)。`motion`、`shapes`、`compose` 保留各自的 MIT 或 Apache-2.0 许可。天气数据来自 [Open-Meteo](https://open-meteo.com/)（CC BY 4.0）。Windows 是 Microsoft 的商标。截图使用程序内置演示数据。
+项目整体沿用 [GNU GPL v3.0](LICENSE)。`motion`、`shapes`、`compose` 保留各自的 MIT 或 Apache-2.0 许可。天气数据来自 [Open-Meteo](https://open-meteo.com/)（CC BY 4.0），定位逆地理编码来自 [OpenStreetMap Nominatim](https://nominatim.openstreetmap.org/) 与 [BigDataCloud](https://www.bigdatacloud.com/)。Windows 是 Microsoft 的商标。截图使用程序内置演示数据。
 
 ## 赞助作者
 
