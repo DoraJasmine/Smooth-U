@@ -47,6 +47,7 @@ pub mod store;
 pub mod tasks;
 pub mod toast;
 pub mod tray_menu;
+pub mod tray_refresh;
 pub mod usage;
 pub mod wheel;
 

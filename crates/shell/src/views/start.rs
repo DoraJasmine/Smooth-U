@@ -207,7 +207,7 @@ pub fn letters(st: &State) -> Vec<(char, f32)> {
     }
 }
 fn searching(st: &State) -> bool {
-    !st.draft(Field::Search).trim().is_empty()
+    !st.query(Field::Search).trim().is_empty()
 }
 pub fn has_nav(st: &State) -> bool {
     st.cfg.search.all_apps && !listed(st).is_empty()
@@ -861,7 +861,8 @@ fn results(ui: &mut Ui, mut a: Rect) {
     let mut side = a.cut_right(a.w * 0.4);
     a.cut_right(14.0);
     if st.results.is_empty() {
-        ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Search));
+        let q = st.query(Field::Search);
+        ui.empty(a, g::SEARCH, tr("Nothing found"), &q);
         return;
     }
     for (i, h) in st.results.iter().take(ROWS).enumerate() {

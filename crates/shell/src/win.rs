@@ -68,6 +68,8 @@ pub enum Ev {
     Shell(u32, isize),
     Clipboard,
     Settings(u32),
+    /// The variables that programs are started with.
+    Environment,
     Display,
     /// A drive was plugged in or pulled out.
     Plugged,
@@ -368,6 +370,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             WM_CLIPBOARDUPDATE => push(Ev::Clipboard),
             WM_SETTINGCHANGE => {
                 LINES.set(None);
+                if l.0 != 0 && PCWSTR(l.0 as *const u16).as_wide() == w!("Environment").as_wide() {
+                    push(Ev::Environment);
+                }
                 push(Ev::Settings(w.0 as u32));
             }
             // Another contrast theme, after the setting itself.

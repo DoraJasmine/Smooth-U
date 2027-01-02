@@ -69,12 +69,22 @@ pub fn data_dir() -> PathBuf {
     target
 }
 
-/// Copy a legacy data directory into `dst` only when `dst` does not exist yet.
+/// Copy a legacy data directory into `dst` atomically via a sibling staging folder,
+/// only when `dst` does not exist yet. Keeps `src` intact as a backup.
 fn migrate_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
     if dst.exists() || !src.is_dir() {
         return Ok(());
     }
-    copy_tree(src, dst)
+    let name = dst.file_name().unwrap_or_default().to_string_lossy();
+    let staging = dst.with_file_name(format!("{name}.migrating"));
+    if staging.exists() {
+        let _ = std::fs::remove_dir_all(&staging);
+    }
+    if let Err(e) = copy_tree(src, &staging).and_then(|_| std::fs::rename(&staging, dst)) {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(e);
+    }
+    Ok(())
 }
 
 fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
@@ -86,7 +96,7 @@ fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
         if from.is_dir() {
             copy_tree(&from, &to)?;
         } else {
-            let _ = std::fs::copy(&from, &to);
+            std::fs::copy(&from, &to)?;
         }
     }
     Ok(())
@@ -527,15 +537,84 @@ fn for_dialogs() {
 /// Bring a window to the front and give it the keyboard.
 pub fn foreground(w: HWND) {
     unsafe {
-        // Windows grants the right to do so to whoever sent the last input. While some games run it takes no input from
-        // programs; then only the way Alt+Tab goes is open.
+        let before = GetForegroundWindow();
+        if before == w || !IsWindow(Some(w)).as_bool() {
+            return;
+        }
+        // The switcher normally leaves the keyboard with the previous app. Ask as the sender of the last
+        // input in that case. Windows can accept the input and still refuse the change of foreground.
         let nothing = [INPUT { r#type: INPUT_MOUSE, ..Default::default() }];
-        if SendInput(&nothing, size_of::<INPUT>() as i32) == 1 {
-            let _ = SetForegroundWindow(w);
-        } else if !SetForegroundWindow(w).as_bool() {
+        let request = || SendInput(&nothing, size_of::<INPUT>() as i32) == 1;
+        if crate::wins::pid(before) != GetCurrentProcessId() {
+            request();
+        }
+        // Another thread may still be processing a successful request. See wins::Activation::check.
+        if SetForegroundWindow(w).as_bool() || GetForegroundWindow() != before {
+            return;
+        }
+        // A key release can race the input above. Renew permission once on refusal.
+        if request() && SetForegroundWindow(w).as_bool() {
+            return;
+        }
+        if GetForegroundWindow() == before {
             SwitchToThisWindow(w, true);
         }
     }
+}
+
+/// Take over what was changed in the variables of the user and the system. What is started from here gets ours.
+pub fn renew_environment() {
+    use std::sync::Mutex;
+    use windows::Win32::Security::*;
+    use windows::Win32::System::Environment::*;
+    /// The names from last time, to know which ones are gone since.
+    static LAST: Mutex<Vec<String>> = Mutex::new(vec![]);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let vars = unsafe {
+        let mut t = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &mut t).is_err() {
+            return;
+        }
+        let mut block = std::ptr::null_mut();
+        let made = CreateEnvironmentBlock(&mut block, Some(t), false);
+        let _ = CloseHandle(t);
+        if made.is_err() {
+            return;
+        }
+        let vars = variables(block as *const u16);
+        let _ = DestroyEnvironmentBlock(block);
+        vars
+    };
+    let set = |k: &str, v: Option<&str>| unsafe {
+        let value = v.map(HSTRING::from);
+        let _ = SetEnvironmentVariableW(&HSTRING::from(k), value.as_ref().map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())));
+    };
+    for k in last.iter().filter(|k| !vars.iter().any(|(n, _)| n.eq_ignore_ascii_case(k))) {
+        set(k, None);
+    }
+    for (k, v) in &vars {
+        set(k, Some(v));
+    }
+    *last = vars.into_iter().map(|(k, _)| k).collect();
+}
+/// Takes apart lines of `NAME=value`, each with a zero at its end and an empty one after the last.
+///
+/// # Safety
+/// `p` has to point at such a block.
+unsafe fn variables(mut p: *const u16) -> Vec<(String, String)> {
+    let mut out = vec![];
+    unsafe {
+        while *p != 0 {
+            let start = PCWSTR(p);
+            let line = start.as_wide();
+            p = p.add(line.len() + 1);
+            // The folder of each drive is kept under names that begin with the sign itself.
+            if let Some((k, v)) = String::from_utf16_lossy(line).split_once('=').filter(|(k, _)| !k.is_empty()) {
+                out.push((k.into(), v.into()));
+            }
+        }
+    }
+    out
 }
 
 pub fn thread(name: &str, f: impl FnOnce() + Send + 'static) {
@@ -625,13 +704,16 @@ pub fn file_stem(path: &str) -> String {
     std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-/// Seconds since the last key press or mouse move.
-pub fn idle_seconds() -> u32 {
+pub(crate) fn last_input() -> Option<u32> {
     unsafe {
         let mut i = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
-        let _ = GetLastInputInfo(&mut i);
-        windows::Win32::System::SystemInformation::GetTickCount().wrapping_sub(i.dwTime) / 1000
+        GetLastInputInfo(&mut i).as_bool().then_some(i.dwTime)
     }
+}
+/// Seconds since the last key press or mouse move.
+pub fn idle_seconds() -> u32 {
+    let last = last_input().unwrap_or(0);
+    unsafe { windows::Win32::System::SystemInformation::GetTickCount() }.wrapping_sub(last) / 1000
 }
 
 pub fn user_name() -> String {
@@ -873,6 +955,12 @@ mod tests {
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     }
     #[test]
+    fn variables_are_taken_apart() {
+        let block: Vec<u16> = "=C:=C:\\x\0PATH=a;b=c\0EMPTY=\0\0".encode_utf16().collect();
+        let of = |k: &str, v: &str| (k.to_string(), v.to_string());
+        assert_eq!(unsafe { super::variables(block.as_ptr()) }, [of("PATH", "a;b=c"), of("EMPTY", "")]);
+    }
+    #[test]
     fn simplifies_traditional_chinese_and_keeps_other_text() {
         assert_eq!(super::simplify_chinese("他比較溫柔"), "他比较温柔");
         assert_eq!(super::simplify_chinese("軌跡 – 周杰倫"), "轨迹 – 周杰伦");
@@ -916,7 +1004,14 @@ mod tests {
         std::fs::write(src.join("config.toml"), "ok = true").unwrap();
         std::fs::write(src.join("calendars").join("a.ics"), "VCALENDAR").unwrap();
 
+        // Existing stale staging directory is cleared cleanly before migrating.
+        let staging = base.join("Smooth-I.migrating");
+        std::fs::create_dir_all(&staging).unwrap();
+        std::fs::write(staging.join("stale.tmp"), "old").unwrap();
+
         super::migrate_dir(&src, &dst).unwrap();
+        assert!(!staging.exists(), "staging folder should be renamed away");
+        assert!(!dst.join("stale.tmp").exists(), "stale files must not survive");
         assert_eq!(std::fs::read_to_string(dst.join("config.toml")).unwrap(), "ok = true");
         assert_eq!(std::fs::read_to_string(dst.join("calendars").join("a.ics")).unwrap(), "VCALENDAR");
         assert!(src.join("config.toml").exists());

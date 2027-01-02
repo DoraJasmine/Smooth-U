@@ -41,7 +41,7 @@ def message(tag, notes):
     line = {"type": 14, "divider": True, "spacing": 1}
     parts = [
         {"type": 12, "items": [{"media": {"url": PICTURE}, "description": "The bar, the home panel, quick settings and Start"}]},
-        text(f"# 🎉 Smooth {version}\nAlready using it? The pill offers the new version by itself."),
+        text(f"# 🎉 Smooth-I {version}\nAlready using it? The pill offers the new version by itself."),
     ]
     room = 3300
     all = sections(notes)

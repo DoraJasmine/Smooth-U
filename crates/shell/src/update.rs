@@ -4,7 +4,7 @@
 use crate::jobs::{Link, Msg};
 use crate::{guard, win};
 use smooth_core::i18n::tr;
-use smooth_core::release::{self, Memory, Release, LARGEST, REPO};
+use smooth_core::release::{self, Memory, Release, FILE, LARGEST, REPO};
 use smooth_core::store;
 use smooth_platform::util::{sha256, thread};
 use smooth_platform::web;
@@ -69,8 +69,7 @@ fn latest_web() -> Option<Release> {
     let loc = web::head_location(&format!("https://github.com/{REPO}/releases/latest")).ok()?;
     let tag = release::tag_from_location(&loc)?;
     let sums = web::get(&format!("https://github.com/{REPO}/releases/download/{tag}/SHA256SUMS.txt")).ok()?;
-    let file = if cfg!(target_arch = "aarch64") { "Smooth-I-arm64.exe" } else { "Smooth-I.exe" };
-    let size = web::head_length(&format!("https://github.com/{REPO}/releases/download/{tag}/{file}")).ok()?;
+    let size = web::head_length(&format!("https://github.com/{REPO}/releases/download/{tag}/{FILE}")).ok()?;
     release::from_checksums(tag, &sums, size)
 }
 pub fn look(link: &Link) {
@@ -245,15 +244,14 @@ mod tests {
     fn github_release_lookup_and_download_verify_sha256() {
         let valid = b"known bytes".to_vec();
         let sum = sha256(&valid);
-        let file = if cfg!(target_arch = "aarch64") { "Smooth-I-arm64.exe" } else { "Smooth-I.exe" };
-        let url = format!("https://github.com/{REPO}/releases/download/v0.7.3/{file}");
+        let url = format!("https://github.com/{REPO}/releases/download/v0.7.3/{FILE}");
         let page = format!("https://github.com/{REPO}/releases/tag/v0.7.3");
         let direct = serde_json::json!({
             "tag_name": "v0.7.3",
             "html_url": page,
             "body": "Release",
             "assets": [{
-                "name": file,
+                "name": FILE,
                 "size": valid.len(),
                 "digest": format!("sha256:{sum}"),
                 "url": format!("https://api.github.com/repos/{REPO}/releases/assets/1"),

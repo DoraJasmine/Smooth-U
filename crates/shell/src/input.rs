@@ -558,7 +558,7 @@ impl App {
         let Some((win, to)) = self.shown.cargo.take().and_then(|c| Some((c.win, c.to?))) else { return };
         if wins::move_to(win, &to) {
             if !self.run.hands_off {
-                wins::front(win);
+                self.check_activation(wins::front(win));
             }
             self.after(Tick::Windows, 200);
         } else {
@@ -906,9 +906,10 @@ impl App {
                     }
                 }
                 Some(Reach::Window(w)) => {
-                    self.close(false);
-                    if !self.run.hands_off {
-                        wins::activate(w);
+                    if self.run.hands_off {
+                        self.close(false);
+                    } else {
+                        self.pick_window(w);
                     }
                 }
                 None => {}
@@ -1054,7 +1055,7 @@ impl App {
             }
         }
         if beside(self.panel(), hit) {
-            self.end_switch(true);
+            self.cancel_switch();
             win::capture(Some(h));
             self.grab = Grab::Beside;
             return;
@@ -1683,9 +1684,8 @@ impl App {
         // An app that is not in use comes forward with the window used last.
         let to = smooth_core::tasks::beside(&row, now, steps > 0).unwrap_or(all[0]);
         if to != now {
-            self.close(false);
             self.flipped = Some((to, Instant::now()));
-            wins::activate(to);
+            self.pick_window(to);
         }
     }
     /// Where a slider stands, if the wheel may turn it.
@@ -1747,10 +1747,12 @@ impl App {
         self.st.field.and_then(|f| self.st.drafts.get(&f)).is_some_and(TextBox::composing)
     }
     fn cancel_ime(&mut self) {
+        let mut cleared = None;
         if let Some(f) = self.st.field {
             if let Some(t) = self.st.drafts.get_mut(&f) {
                 if t.preedit.take().is_some() {
                     self.dirty |= topic::EDIT;
+                    cleared = Some(f);
                 }
             }
         }
@@ -1760,6 +1762,9 @@ impl App {
             }
         } else if let Some((n, _)) = self.front() {
             win::cancel_ime(self.screens[n].input);
+        }
+        if let Some(f) = cleared.filter(|f| live_field(*f)) {
+            self.edited(f);
         }
     }
     pub fn set_field(&mut self, f: Option<Field>) {
@@ -1843,22 +1848,36 @@ impl App {
         self.show_focus(None);
         match ime {
             win::Ime::Preedit(s, cursor) => {
-                self.st.drafts.entry(f).or_default().set_preedit(&s, cursor);
+                let t = self.st.drafts.entry(f).or_default();
+                let before = live_field(f).then(|| t.display_text());
+                t.set_preedit(&s, cursor);
+                let changed = before.is_some_and(|b| b != t.display_text());
                 self.dirty |= topic::EDIT;
+                if changed {
+                    self.edited(f);
+                }
             }
             win::Ime::Commit(s) => {
-                let changed = !s.is_empty();
-                self.st.drafts.entry(f).or_default().commit_preedit(&s);
+                let t = self.st.drafts.entry(f).or_default();
+                let before = live_field(f).then(|| t.display_text());
+                t.commit_preedit(&s);
+                let changed = before.map_or(!s.is_empty(), |b| b != t.display_text());
                 self.dirty |= topic::EDIT;
                 if changed {
                     self.edited(f);
                 }
             }
             win::Ime::End => {
+                let mut changed = false;
                 if let Some(t) = self.st.drafts.get_mut(&f) {
+                    let before = live_field(f).then(|| t.display_text());
                     if t.preedit.take().is_some() {
                         self.dirty |= topic::EDIT;
+                        changed = before.is_some_and(|b| b != t.display_text());
                     }
+                }
+                if changed {
+                    self.edited(f);
                 }
             }
         }
@@ -1897,7 +1916,8 @@ impl App {
     pub fn edited(&mut self, f: Field) {
         match f {
             Field::Search => {
-                (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
+                let q = self.st.query(f).into_owned();
+                (self.st.results, self.st.selected) = (crate::search::results(&self.st, &q), 0);
                 self.later(Tick::Files, 120);
                 self.dirty |= topic::SEARCH;
             }
@@ -1931,12 +1951,12 @@ impl App {
         }
         let menu = if in_settings { self.settings_menu.is_some() } else { self.shown.menu.is_some() };
         let letters = !in_settings && self.shown.menu.as_ref().is_some_and(|m| m.what == What::Menu(Menu::Letters));
-        let searching = !in_settings && self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
+        let searching = !in_settings && self.panel() == Some(&What::Start) && !self.st.query(Field::Search).trim().is_empty();
         match k {
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if !in_settings && ctrl && !menu && self.move_tile(k) => return,
             VK_ESCAPE if in_settings => {
                 if let Some(page) = self.settings_page() {
-                    match settings_esc_action(self.settings_menu.is_some(), self.st.draft(Field::Find), page) {
+                    match settings_esc_action(self.settings_menu.is_some(), &self.st.query(Field::Find), page) {
                         SettingsEsc::CloseMenu => self.close_settings_menu(),
                         SettingsEsc::ClearFind => {
                             self.st.drafts.insert(Field::Find, TextBox::default());
@@ -1993,7 +2013,7 @@ impl App {
             VK_ESCAPE if !in_settings && self.st.peek && self.panel() == Some(&What::Clips) => return self.peek(),
             VK_ESCAPE => {
                 match self.st.field {
-                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
+                    Some(f) if !self.st.query(f).is_empty() && live_field(f) => {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);
@@ -2349,7 +2369,7 @@ impl App {
             }
         };
         match k {
-            Key::Language => self.look_at_keyboard(),
+            Key::Language => self.language_key(),
             Key::Win => self.start_key(),
             Key::System => {
                 let here = self.here();
@@ -2419,10 +2439,10 @@ impl App {
             Key::Native(k, shift) => self.native(VIRTUAL_KEY(k), shift),
             Key::SwitchKey(k) => self.switch_key(VIRTUAL_KEY(k)),
             Key::SwitchDone => {
-                let to = self.st.switch.get(self.st.selected).copied();
-                self.end_switch(to.is_none());
-                if let Some(h) = to {
-                    wins::activate(h);
+                if let Some(&h) = self.st.switch.get(self.st.selected) {
+                    self.pick_window(h);
+                } else {
+                    self.cancel_switch();
                 }
             }
         }
@@ -2488,9 +2508,19 @@ impl App {
             self.open(What::Switcher, Some(self.switch_on), None);
         }
     }
-    fn end_switch(&mut self, back: bool) {
+    /// Give the chosen window the keyboard before a focused panel can hide and return it
+    /// to the previous app. A quick Alt+Tab has no switcher panel to close.
+    pub fn pick_window(&mut self, h: isize) {
+        self.activate(h);
+        if !self.switch_all.is_empty() && self.panel() != Some(&What::Switcher) {
+            self.clear_switch();
+        } else {
+            self.close(false);
+        }
+    }
+    fn cancel_switch(&mut self) {
         if self.panel() == Some(&What::Switcher) {
-            self.close(back);
+            self.close(true);
         } else {
             self.clear_switch();
         }
@@ -2523,13 +2553,13 @@ impl App {
         self.st.selected = smooth_core::tasks::leave(&mut self.st.switch, self.st.selected, h);
         self.dirty |= topic::VIEW;
         if self.switch_all.is_empty() {
-            self.end_switch(true);
+            self.cancel_switch();
         }
     }
     fn switch_key(&mut self, k: VIRTUAL_KEY) {
-        let filter = !self.st.draft(Field::Filter).is_empty();
+        let filter = !self.st.query(Field::Filter).is_empty();
         match self.ahead(k) {
-            VK_ESCAPE => return self.end_switch(true),
+            VK_ESCAPE => return self.cancel_switch(),
             VK_LEFT => return self.choose(-1),
             VK_RIGHT => return self.choose(1),
             VK_UP | VK_DOWN => return self.go_switcher(if k == VK_UP { -1.0 } else { 1.0 }),
@@ -2575,7 +2605,7 @@ impl App {
     }
     fn filter_switcher(&mut self) {
         use smooth_core::search::{other_layout, score, score_exact};
-        let q = self.st.draft(Field::Filter).trim().to_string();
+        let q = self.st.query(Field::Filter).trim().to_string();
         let other = other_layout(&q);
         let st = &self.st;
         let fits = |h: &isize| {
@@ -3002,6 +3032,11 @@ fn settings_back_target(panel: Option<&What>) -> Option<Page> {
         Some(What::Settings(p)) => p.parent(),
         _ => None,
     }
+}
+
+/// Fields whose results update live as the user types, including during IME composition.
+fn live_field(f: Field) -> bool {
+    matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Find)
 }
 
 #[cfg(test)]

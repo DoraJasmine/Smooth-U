@@ -62,6 +62,8 @@ pub static NOTES: AtomicBool = AtomicBool::new(false);
 pub static LANGUAGE: AtomicU8 = AtomicU8::new(0);
 /// Whether anybody wants to know of `Key::Lock`.
 pub static LOCKS: AtomicBool = AtomicBool::new(false);
+/// How the locks stood when the hook last saw them, Caps and then Num: 0 for never seen, else 1 off or 2 on.
+static LOCK_SEEN: (AtomicU8, AtomicU8) = (AtomicU8::new(0), AtomicU8::new(0));
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
@@ -550,11 +552,12 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     SNIP.store(GetTickCount64(), Relaxed);
                 }
                 if matches!(v, VK_CAPITAL | VK_NUMLOCK) && LOCKS.load(Relaxed) {
-                    // Asked when it is let go as well: only a thread that asks is told how the key stands the next time.
-                    let was = GetKeyState(v.0 as i32) & 1 != 0;
-                    if down && !held(v) {
-                        // The key has not done its work yet.
-                        STATE.with_borrow(|(_, post)| post.iter().for_each(|p| p(Key::Lock(v == VK_NUMLOCK, !was))));
+                    // A remapper may keep the key from Windows, so the hint follows the lock state rather than the keypress.
+                    let (seen, lock) = if v == VK_NUMLOCK { (&LOCK_SEEN.1, true) } else { (&LOCK_SEEN.0, false) };
+                    let is = (GetKeyState(v.0 as i32) & 1) as u8 + 1;
+                    let was = seen.swap(is, Relaxed);
+                    if was != 0 && was != is {
+                        STATE.with_borrow(|(_, post)| post.iter().for_each(|p| p(Key::Lock(lock, is == 2))));
                     }
                 }
                 let h = Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) };

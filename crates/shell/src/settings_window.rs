@@ -1,4 +1,4 @@
-//! Standalone top-level borderless glass window hosting Smooth U Settings.
+//! Standalone top-level borderless glass window hosting Smooth-I Settings.
 use crate::overlay::{Panel, Slot};
 use crate::state::{Page, State, What};
 use crate::surface::{px, Cx, Place, Surface};

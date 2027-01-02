@@ -70,7 +70,7 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::ResetIcon(_)
             | Act::HideApp(_)
             | Act::CloseApp(_)
-            | Act::EndTask(_)
+            | Act::EndTask(..)
             | Act::EndProcess(_)
             | Act::EndProgram(_)
             | Act::Set(_)
@@ -79,6 +79,12 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::RestartExplorer
             | Act::Keyboard(_)
     )
+}
+
+/// The window of an app that comes after the one in use: the one at the very back, so that clicking again goes through all of them.
+/// The one in use can be at the back itself, when another window was put above it without getting the keyboard.
+fn after(windows: &[isize], active: isize) -> isize {
+    windows.iter().rev().copied().find(|h| *h != active).unwrap_or(active)
 }
 
 impl App {
@@ -109,7 +115,9 @@ impl App {
     /// So many desktops further, but not past the last or the first one.
     pub fn next_desk(&mut self, by: isize) {
         let now = self.st.desks.shown as isize;
-        let to = (now + by).clamp(0, self.st.desks.all.len() as isize - 1);
+        // Nobody may have said yet which ones there are.
+        let last = self.st.desks.all.len().saturating_sub(1) as isize;
+        let to = (now + by).clamp(0, last);
         if to != now {
             self.at_desks(|| desks::go(to - now));
         }
@@ -310,10 +318,8 @@ impl App {
                     wins::close(h);
                 }
             }
-            Act::EndTask(id) => {
-                let mut pids: Vec<u32> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.pid).collect();
-                pids.sort_unstable();
-                pids.dedup();
+            Act::EndTask(id, window) => {
+                let pids = self.st.programs(&id, window);
                 let failed = pids.into_iter().filter(|p| !wins::end_task(*p)).count();
                 if failed > 0 {
                     self.say(tr("Windows did not allow it"), &self.st.app_name(&id));
@@ -330,10 +336,7 @@ impl App {
                 }
                 self.later(Tick::Stats, 200);
             }
-            Act::Window(h) => {
-                self.close(false);
-                wins::activate(h);
-            }
+            Act::Window(h) => self.pick_window(h),
             Act::Program(a) => {
                 self.st.program = a;
                 self.try_wheel();
@@ -936,16 +939,13 @@ impl App {
                 self.poke(id, Poke::Dip);
                 wins::minimize(w[i]);
             }
-            Some(_) => {
-                self.close(false);
+            Some(i) => {
+                self.pick_window(after(w, w[i]));
                 self.poke(id, Poke::Hop(STEP));
-                // The one at the very back comes next, so clicking again goes through all of them.
-                wins::activate(*w.last().unwrap());
             }
             None => {
-                self.close(false);
+                self.pick_window(w[0]);
                 self.poke(id, Poke::Hop(STEP));
-                wins::activate(w[0]);
             }
         }
     }
@@ -1005,9 +1005,8 @@ impl App {
         let Some(w) = window else {
             return self.launch(id.to_string(), false);
         };
-        self.close(false);
+        self.pick_window(w);
         self.poke(&self.st.icon_of(id, w), Poke::Hop(STEP));
-        wins::activate(w);
     }
     fn launch(&mut self, id: String, admin: bool) {
         self.expect();
@@ -1067,7 +1066,7 @@ impl App {
         if let Some(w) = smooth_core::tasks::to_show(&windows, preferred) {
             self.close(false);
             self.poke(&id, Poke::Hop(STEP));
-            wins::activate(w);
+            self.activate(w);
             return true;
         }
         {
@@ -1173,7 +1172,7 @@ impl App {
     /// Remember what was picked for what was typed.
     pub fn chose(&mut self, h: &Hit) {
         if let Some(what) = crate::search::habit(h) {
-            let typed = self.st.draft(Field::Search).to_string();
+            let typed = self.st.query(Field::Search).into_owned();
             self.st.habits.learn(&typed, what, util::now());
             self.unsaved.habits = true;
             self.after(Tick::Save, 500);
@@ -1385,6 +1384,13 @@ fn tray_sender(source: Option<MessageSource>, icons: impl Iterator<Item = (usize
     } else {
         fallback
     }
+}
+
+#[test]
+fn a_click_goes_to_another_window() {
+    assert_eq!(after(&[1, 2, 3], 1), 3, "the one at the back");
+    assert_eq!(after(&[3, 1, 2], 2), 1, "not the one in use, wherever it is");
+    assert_eq!(after(&[1], 1), 1);
 }
 
 #[test]

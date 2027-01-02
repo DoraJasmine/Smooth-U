@@ -6,7 +6,7 @@ use std::fmt;
 /// Where releases come from.
 pub const REPO: &str = "DoraJasmine/Smooth-I";
 /// The file of a release that is the program.
-const FILE: &str = if cfg!(target_arch = "aarch64") { "Smooth-I-arm64.exe" } else { "Smooth-I.exe" };
+pub const FILE: &str = if cfg!(target_arch = "aarch64") { "Smooth-I-arm64.exe" } else { "Smooth-I.exe" };
 /// Nothing this program has a reason to be bigger than.
 pub const LARGEST: u64 = 64 << 20;
 

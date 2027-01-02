@@ -82,6 +82,8 @@ pub enum Tick {
     /// The pause was more than the gap between two songs.
     Song,
     Windows,
+    /// Does a window that has just come belong on the bar by now?
+    Newcomer,
     /// Is anything covering a screen?
     Look,
     StartFocus,
@@ -104,6 +106,8 @@ pub enum Tick {
     Unhover,
     /// Nothing has come of what was started.
     Passing,
+    /// Check the last window switch after the other thread has handled it.
+    Activation,
     /// Put what was chosen where the user was writing.
     Paste,
     /// The picture of a screenshot reaches the pill.
@@ -440,6 +444,7 @@ pub struct App {
     /// Apps being started, how many windows each had before, and how many hops are left.
     starting: Vec<(String, usize, u32)>,
     pub switch_all: Vec<isize>,
+    activation: Option<wins::Activation>,
     /// The windows by when they were used, the last one first. Also those that are in no list right now, because they
     /// are on another virtual desktop.
     pub recent: Vec<isize>,
@@ -451,6 +456,7 @@ pub struct App {
     pub theirs: crate::start::Theirs,
     /// What Windows shows the volume in, and whether the pill does it instead.
     bubble: (isize, smooth_core::bubble::Bubble),
+    keyboard_notice: smooth_core::keyboard::Notice,
     /// Where the sound went when it was last heard of.
     output: String,
     banner: smooth_core::banner::Banner,
@@ -481,6 +487,39 @@ pub fn file(name: &str) -> PathBuf {
     util::data_dir().join(name)
 }
 
+/// What the shell hook says when a window has come, and when one is in front.
+const CREATED: u32 = 1;
+const ACTIVATED: [u32; 2] = [4, 0x8004];
+
+/// May a window that is not on the bar still get there without anybody saying so? Some programs show it first and ask for
+/// its place on the taskbar afterwards.
+fn may_come_later(code: u32, on_bar: bool) -> bool {
+    !on_bar && (code == CREATED || ACTIVATED.contains(&code))
+}
+
+/// Whether the pointer is on what shows the current notification: the corner card, or the pill on a screen that shows
+/// that notification and is not covered by a newer screenshot.
+fn toast_pointed(st: &State, hovered: Option<(isize, Slot)>, now: Instant) -> bool {
+    let Some(t) = &st.toast else { return false };
+    match hovered {
+        Some((monitor, Slot::Note)) => st.cfg.alerts.card != Corner::Off && st.tells(monitor),
+        Some((monitor, Slot::Bar(Island::Pill))) => st.cfg.alerts.card == Corner::Off && st.tells(monitor) && !st.shot.is_some_and(|s| s.until > now && t.until.is_some_and(|d| s.until > d)),
+        _ => false,
+    }
+}
+
+/// Keeps a notification open while what shows it is pointed at, and clears it once its time is up.
+fn expire_toast(st: &mut State, hovered: Option<(isize, Slot)>, now: Instant) {
+    if toast_pointed(st, hovered, now) {
+        if let Some(t) = &mut st.toast {
+            t.until = t.until.map(|d| d.max(now + Duration::from_secs(1)));
+        }
+    }
+    if st.toast.as_ref().is_some_and(|t| t.until.is_some_and(|d| d <= now)) {
+        st.toast = None;
+    }
+}
+
 fn is_unresolved_here(t: &smooth_core::feeds::Town) -> bool {
     t.region.is_empty() && (t.name == tr("Where I am") || t.name == "Where I am")
 }
@@ -494,7 +533,7 @@ fn power_source_changed(before: Option<power::Battery>, after: Option<power::Bat
 }
 /// What a song is remembered by.
 fn song_key(t: &media::Track) -> String {
-    format!("{}\n{}", t.title, t.artist)
+    format!("{}\n{}", t.title, lyrics::lookup_artist(&t.app, &t.artist))
 }
 
 /// The names of the apps that share a program with others, for `tasks::match_window`.
@@ -642,12 +681,14 @@ impl App {
             tray_hover: None,
             starting: vec![],
             switch_all: vec![],
+            activation: None,
             recent: vec![],
             pasting: None,
             flight: None,
             shots: Default::default(),
             theirs: Default::default(),
             bubble: Default::default(),
+            keyboard_notice: Default::default(),
             output: String::new(),
             banner: Default::default(),
             sketch: None,
@@ -776,6 +817,7 @@ impl App {
             }
         }
         self.leave();
+        smooth_compose::let_go();
     }
 
     /// Repaint what changed and find out when something happens next.
@@ -812,7 +854,7 @@ impl App {
         }
         // Scrolling paints on its own, without a refresh.
         self.fetch();
-        self.timers.iter().map(|t| t.1).chain(next).min()
+        self.timers.iter().map(|t| t.1).chain(next).chain(smooth_compose::rest(now)).min()
     }
 
     /// Each companion activity pill of an upright bar says in full what has just begun, before it goes on in short.
@@ -1075,13 +1117,11 @@ impl App {
             }
             Tick::Pill => {
                 let now = Instant::now();
-                // A card stays while it is pointed at.
-                if let (Some(t), Some((_, Slot::Note, _))) = (&mut self.st.toast, self.hover) {
-                    t.until = t.until.map(|d| d.max(now + Duration::from_secs(1)));
-                }
-                if self.st.toast.as_ref().is_some_and(|t| t.until.is_some_and(|d| d <= now)) {
-                    self.st.toast = None;
-                }
+                let hovered = self.hover.and_then(|(w, slot, _)| {
+                    let s = self.screens.iter().find(|s| s.input == w)?;
+                    s.surface(slot).is_some_and(|f| matches!(f.what, What::Island(Island::Pill) | What::Note)).then_some((s.m.id, slot))
+                });
+                expire_toast(&mut self.st, hovered, now);
                 if self.st.code.as_ref().is_some_and(|c| c.until <= now) {
                     self.st.code = None;
                     if self.soft && self.panel() == Some(&What::Code) {
@@ -1100,18 +1140,23 @@ impl App {
             }
             Tick::Level => self.level(),
             Tick::Rested => crate::uia::publish(self),
-            Tick::Windows => {
+            Tick::Windows | Tick::Newcomer => {
                 for s in &mut self.screens {
                     s.check_thumbs();
                 }
                 self.windows();
                 self.look_around();
             }
+            Tick::Activation => {
+                if let Some(request) = self.activation.take() {
+                    self.check_activation(request.check());
+                }
+            }
             Tick::Passing => {
                 if let Some(p) = self.passing.take() {
                     let ours = self.screens.iter().any(|s| s.input == p.holder);
                     if ours && wins::foreground() == p.holder && self.shown.panel.is_none() && wins::exists(p.before) {
-                        wins::activate(p.before);
+                        self.activate(p.before);
                     }
                 }
             }
@@ -1176,7 +1221,7 @@ impl App {
                 }
             }
             Tick::Files => {
-                let q = self.st.draft(Field::Search).trim().to_string();
+                let q = self.st.query(Field::Search).trim().to_string();
                 if self.st.cfg.search.files && q.chars().count() >= 2 {
                     jobs::files(&self.link, q, self.st.cfg.search.everything);
                 }
@@ -1396,6 +1441,8 @@ impl App {
                 self.look_at_keyboard();
                 self.after(Tick::Display, 400);
             }
+            // Each of our windows hears about it, but that is quickly done.
+            Ev::Environment => util::thread("environment", util::renew_environment),
             Ev::Display => {
                 self.later(Tick::Display, 400);
                 self.schedule_backdrop(900);
@@ -1517,7 +1564,6 @@ impl App {
     }
 
     fn shell(&mut self, code: u32, h: isize) {
-        const ACTIVATED: [u32; 2] = [4, 0x8004];
         /// The title or the icon of a window is another one.
         const REDRAW: u32 = 6;
         const FLASH: u32 = 0x8006;
@@ -1540,6 +1586,9 @@ impl App {
                 }
             }
             return;
+        }
+        if may_come_later(code, self.st.owner.contains_key(&h)) {
+            self.later(Tick::Newcomer, 1000);
         }
         if ACTIVATED.contains(&code) {
             self.observe_launcher(wins::foreground());
@@ -1602,6 +1651,7 @@ impl App {
         if !on {
             if self.to.keyboard.take().is_some() {
                 self.st.keyboard = Default::default();
+                self.keyboard_notice = Default::default();
                 self.dirty |= topic::KEYBOARD;
             }
             return;
@@ -1617,18 +1667,26 @@ impl App {
         let _ = to.send(a);
     }
     /// Let a window type with another layout.
+    /// The user pressed a layout shortcut.
+    pub fn language_key(&mut self) {
+        self.keyboard_notice.ask();
+        self.look_at_keyboard();
+    }
     pub fn type_with(&mut self, window: isize, id: isize) {
+        self.keyboard_notice.ask();
         self.ask_keyboard(keyboard::Ask::Choose(window, id));
     }
     /// The next one for the window in front, or the one before.
     pub fn next_layout(&mut self, by: i32) {
+        self.keyboard_notice.ask();
         self.ask_keyboard(keyboard::Ask::Next(wins::foreground(), by));
     }
     fn typed_with(&mut self, now: keyboard::Now) {
         let was = std::mem::replace(&mut self.st.keyboard, now);
         let now = &self.st.keyboard;
-        // Another window may well have another language. That is no news, only a change is.
-        if self.st.cfg.status.keyboard_pill && was.id != 0 && was.id != now.id && was.window == now.window {
+        let show = self.keyboard_notice.show(was.window, was.id, now.window, now.id, Instant::now());
+        // Another window may well have another language, or Windows may apply it moments after switching. That is no news, only a change is.
+        if self.st.cfg.status.keyboard_pill && show {
             let name = now.layout().map_or(String::new(), |l| l.name.clone());
             self.st.hush();
             self.st.keyboard_until = Some(Instant::now() + Duration::from_millis(1500));
@@ -1661,7 +1719,7 @@ impl App {
         // Somebody else has the keyboard by now, most likely the right one.
         let still = wins::foreground() == p.holder && h != p.holder;
         if still {
-            wins::activate(h);
+            self.activate(h);
         }
         still
     }
@@ -1718,8 +1776,8 @@ impl App {
             return;
         }
         // A window can belong to another one and still have a place of its own in the list.
-        let own = self.st.wins.iter().any(|w| w.hwnd == front);
-        smooth_core::tasks::used(&mut self.recent, if own { front } else { h });
+        let h = if self.st.wins.iter().any(|w| w.hwnd == front) { front } else { h };
+        smooth_core::tasks::used(&mut self.recent, h);
         if self.st.active != h {
             self.screen_time();
             self.st.active = h;
@@ -1913,6 +1971,7 @@ impl App {
                 self.observe_launcher(wins::foreground());
                 self.stir();
                 self.tray_foreground(false);
+                self.keyboard_notice.foreground(wins::foreground(), Instant::now());
                 if self.start_origin.is_some() {
                     self.after(Tick::StartFocus, 32);
                 }
@@ -2085,7 +2144,7 @@ impl App {
                 }
             }
             Msg::Files(q, v) => {
-                if st.draft(Field::Search).trim() == q {
+                if st.query(Field::Search).trim() == q {
                     st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
                     st.results.extend(v.iter().map(crate::search::file_hit));
                     crate::search::sort(&mut st.results);
@@ -2505,7 +2564,7 @@ impl App {
     fn ask_lyrics(&mut self) {
         let key = std::mem::take(&mut self.wish);
         let Some(t) = self.st.music().filter(|t| song_key(t) == key) else { return };
-        let url = lyrics::address(&t.title, &t.artist, t.duration);
+        let url = lyrics::address(&t.title, lyrics::lookup_artist(&t.app, &t.artist), t.duration);
         if self.songs.len() > 200 {
             self.songs.clear();
         }
@@ -2671,7 +2730,7 @@ impl App {
         if self.panel() != Some(&What::Start) {
             return;
         }
-        let q = self.st.draft(Field::Search).to_string();
+        let q = self.st.query(Field::Search).to_string();
         if q.trim().is_empty() {
             return;
         }
@@ -2846,12 +2905,9 @@ impl App {
             }
             // What is in front on that screen decides, not only what has the keyboard.
             let top = in_sight(&self.st.wins, &behind).find(|w| w.monitor == s.m.id).map(|w| w.hwnd);
-            if self.xbox
-                || apex
-                || foreground_full == Some(s.m.id) && wins::game_host(&host)
-                || scaled.contains(&s.m.id)
-                || [Some(front).filter(|h| !behind.contains(h)), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id) && !wins::lies_over(h, s.input))
-            {
+            let full = [Some(front).filter(|h| !behind.contains(h)), top].into_iter().flatten().any(|h| wins::fullscreen(h) == Some(s.m.id) && !wins::lies_over(h, s.input));
+            let desktop = || wins::desktop_shown(rect(s.m.x as f32, s.m.y as f32, s.m.w as f32, s.m.h as f32));
+            if self.xbox || apex || foreground_full == Some(s.m.id) && wins::game_host(&host) || scaled.contains(&s.m.id) || full && !desktop() {
                 covered.push(s.m.id);
             }
         }
@@ -3456,7 +3512,7 @@ impl App {
         self.later(Tick::Trim, 5000);
         if back {
             if let Some(o) = origin.filter(|o| o.can_return(wins::foreground()) && o.live()) {
-                wins::activate(o.window);
+                self.activate(o.window);
             } else {
                 self.hand_back();
             }
@@ -3480,6 +3536,21 @@ impl App {
             s.vanish(self.game && !called && taken(&self.covered, s.m.id));
         }
     }
+    /// Let the target process finish switching without blocking the shell. A second choice
+    /// replaces the first even if the first process is still busy.
+    pub fn activate(&mut self, h: isize) {
+        self.end_peek();
+        self.check_activation(wins::activate(h));
+    }
+
+    pub fn check_activation(&mut self, request: Option<wins::Activation>) {
+        self.activation = request;
+        self.cancel(Tick::Activation);
+        if self.activation.is_some() {
+            self.after(Tick::Activation, 40);
+        }
+    }
+
     /// Return the keyboard to whoever had it, if it is still with us.
     fn hand_back(&mut self) {
         let mine = wins::foreground();
@@ -3487,7 +3558,7 @@ impl App {
             // The window that was in front may be the one that was just closed.
             let next = Some(self.before).filter(|w| wins::exists(*w)).or_else(|| self.st.wins.iter().find(|w| !w.minimized && wins::exists(w.hwnd) && !wins::elsewhere(w.hwnd)).map(|w| w.hwnd));
             if let Some(w) = next {
-                wins::activate(w);
+                self.activate(w);
             }
         }
         self.before = 0;
